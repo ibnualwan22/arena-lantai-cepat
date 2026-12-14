@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
+import { requireCmsAdmin } from "@/lib/auth";
 import { deleteCustomSession, updateCustomSession } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
 export async function PATCH(req: Request, context: { params: Promise<{ id: string }> }) {
+  const auth = await requireCmsAdmin();
+  if (auth.error) return auth.error;
   try {
     const { id } = await context.params;
     const numericId = Number(id);
@@ -25,6 +28,8 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
 }
 
 export async function DELETE(_req: Request, context: { params: Promise<{ id: string }> }) {
+  const auth = await requireCmsAdmin();
+  if (auth.error) return auth.error;
   try {
     const { id } = await context.params;
     const numericId = Number(id);

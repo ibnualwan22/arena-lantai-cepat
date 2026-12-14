@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
+import { requireCmsAdmin } from "@/lib/auth";
 import { isNeonConfigured, listChapters, listCustomSessions, listPrograms, listVocabularies } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  const auth = await requireCmsAdmin();
+  if (auth.error) return auth.error;
   try {
     const [programs, chapters, vocabs, sessions] = await Promise.all([
       listPrograms(),

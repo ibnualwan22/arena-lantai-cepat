@@ -3,7 +3,8 @@ import { getCustomSessionByCode, listChapters, listPrograms, listVocabularies } 
 
 export const dynamic = "force-dynamic";
 
-// Endpoint untuk Roblox Server saat pemain masuk Mode Kustom dengan Kode Sesi
+// Endpoint untuk Roblox Server saat pemain masuk Mode Kustom dengan Kode Sesi.
+// Hanya mengambil bab bertipe Mufrodat & Ta'birot.
 export async function GET(_req: Request, context: { params: Promise<{ code: string }> }) {
   try {
     const { code } = await context.params;
@@ -29,6 +30,7 @@ export async function GET(_req: Request, context: { params: Promise<{ code: stri
     const matchedChapters = chapters.filter(
       (c) =>
         c.is_active &&
+        (c.category === "mufrodat" || c.category === "tabirot") &&
         c.chapter_number >= session.chapter_from &&
         c.chapter_number <= session.chapter_to
     );
@@ -44,6 +46,7 @@ export async function GET(_req: Request, context: { params: Promise<{ code: stri
           latin: "",
           meaning: v.meaning,
           tip: v.tip || "",
+          category: chap.category,
           group: program.slug,
           programId: program.id,
           programSlug: program.slug,
@@ -58,7 +61,7 @@ export async function GET(_req: Request, context: { params: Promise<{ code: stri
 
     if (entries.length < 2) {
       return NextResponse.json(
-        { ok: false, error: "Sesi ini belum memiliki cukup mufrodat (minimal 2 kata)." },
+        { ok: false, error: "Sesi ini belum memiliki cukup mufrodat/ta'birot (minimal 2 item)." },
         { status: 400 }
       );
     }

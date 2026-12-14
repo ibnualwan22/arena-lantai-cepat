@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
+import { requireCmsAdmin } from "@/lib/auth";
 import { createCustomSession, listCustomSessions } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  const auth = await requireCmsAdmin();
+  if (auth.error) return auth.error;
   try {
     const sessions = await listCustomSessions();
     return NextResponse.json({ sessions });
@@ -16,6 +19,8 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const auth = await requireCmsAdmin();
+  if (auth.error) return auth.error;
   try {
     const body = await req.json();
     if (!body?.title || typeof body.title !== "string" || !body.title.trim()) {

@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
-import { deleteProgram, updateProgram } from "@/lib/db";
+import { requireCmsAdmin } from "@/lib/auth";
+import { deleteProgram, notifyMufrodatunaCacheInvalidate, updateProgram } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
 export async function PATCH(req: Request, context: { params: Promise<{ id: string }> }) {
+  const auth = await requireCmsAdmin();
+  if (auth.error) return auth.error;
+
   try {
     const { id } = await context.params;
     const numericId = Number(id);
@@ -19,12 +23,15 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Gagal mengubah program" },
-      { status: 500 }
+      { status: 400 }
     );
   }
 }
 
 export async function DELETE(_req: Request, context: { params: Promise<{ id: string }> }) {
+  const auth = await requireCmsAdmin();
+  if (auth.error) return auth.error;
+
   try {
     const { id } = await context.params;
     const numericId = Number(id);
@@ -35,6 +42,7 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
     if (!deleted) {
       return NextResponse.json({ error: "Program tidak ditemukan" }, { status: 404 });
     }
+    void notifyMufrodatunaCacheInvalidate();
     return NextResponse.json({ deleted: true });
   } catch (err) {
     return NextResponse.json(

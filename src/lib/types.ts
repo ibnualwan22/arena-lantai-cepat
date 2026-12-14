@@ -1,6 +1,144 @@
 export type QuestionMode = "auto" | "id_to_ar_hint" | "ar_to_id" | "id_to_ar_hard";
 export type DifficultyPreset = "mudah" | "sedang" | "sulit" | "custom";
 
+export type ChapterCategory = "mufrodat" | "tabirot" | "uslub";
+export type WebGameCategory =
+  | "mufrodat"
+  | "tabirot"
+  | "uslub"
+  | "qiroah"
+  | "nadzom"
+  | "shorof"
+  | "ilal";
+
+export interface WebGameCategoryConfig {
+  enabled: boolean;
+  modes: string[];
+}
+
+export type WebGameConfig = Record<WebGameCategory, WebGameCategoryConfig>;
+
+export const WEB_GAME_META: Record<
+  WebGameCategory,
+  {
+    label: string;
+    subtitle: string;
+    modes: { id: string; label: string; description: string }[];
+  }
+> = {
+  mufrodat: {
+    label: "Mufrodat",
+    subtitle: "Kosakata (Shared dengan Roblox)",
+    modes: [
+      { id: "choice", label: "Pilih Makna", description: "Pilih arti kata Arab" },
+      { id: "pairs", label: "Temukan Pasangan", description: "Pasangkan 4 kata Arab & artinya" },
+      { id: "listen", label: "Dengar & Temukan", description: "Dengarkan audio lalu pilih arti" },
+      { id: "arrange", label: "Susun Kata", description: "Susun potongan huruf/kata Arab" },
+    ],
+  },
+  tabirot: {
+    label: "Ta’birot",
+    subtitle: "Ungkapan Harian (Shared dengan Roblox)",
+    modes: [
+      { id: "choice", label: "Pilih Makna", description: "Pilih arti ungkapan Arab" },
+      { id: "listen", label: "Dengar & Temukan", description: "Dengarkan ungkapan lalu pilih arti" },
+      { id: "arrange", label: "Susun Kata", description: "Susun potongan kata ungkapan" },
+      { id: "dialogue", label: "Sambung Percakapan", description: "Pilih ungkapan sesuai konteks situasi" },
+    ],
+  },
+  uslub: {
+    label: "Uslub",
+    subtitle: "Pola Kalimat (Khusus Web)",
+    modes: [
+      { id: "choice", label: "Pilih Makna", description: "Pilih arti pola kalimat" },
+      { id: "arrange", label: "Susun Kata", description: "Susun kalimat dari potongan kata" },
+      { id: "cloze", label: "Lengkapi Pola", description: "Isi bagian ___ yang hilang" },
+    ],
+  },
+  qiroah: {
+    label: "Qiroah",
+    subtitle: "Analisis Bacaan Kitab & Al-Qur’an",
+    modes: [
+      { id: "quran", label: "Analisa Al-Qur’an", description: "Kenali jenis kata, akar, dan bentuk ayat" },
+      { id: "tasykil", label: "Tasykil I‘rob", description: "Tebak harakat akhir kata gundul + audio" },
+      { id: "explore", label: "Eksplorasi Kata", description: "Ketuk kata untuk lihat shigot & i‘rob" },
+      { id: "bedah", label: "Bedah Kalimat", description: "Telusuri kedudukan kata langkah demi langkah" },
+      { id: "detective", label: "Detektif Analisis", description: "Temukan analisis yang keliru" },
+      { id: "reading", label: "Latihan Membaca (Suara)", description: "Ucapkan harakat akhir via mikrofon" },
+    ],
+  },
+  nadzom: {
+    label: "Nadzom",
+    subtitle: "Hafalan Bait Nadzom",
+    modes: [
+      { id: "lanjutkan", label: "Lanjutkan Nadzom", description: "Lengkapi baris kedua dari bait nadzom" },
+    ],
+  },
+  shorof: {
+    label: "Shorof",
+    subtitle: "Tasrif Istilahi",
+    modes: [
+      { id: "tabel", label: "Lengkapi Tabel", description: "Isi shighat yang hilang pada tabel tasrif" },
+    ],
+  },
+  ilal: {
+    label: "Ilal",
+    subtitle: "Kaidah & Langkah I‘lal",
+    modes: [
+      { id: "langkah", label: "Urutkan Langkah", description: "Susun langkah i‘lal dari asal ke hasil akhir" },
+    ],
+  },
+};
+
+export function createDefaultWebGameConfig(): WebGameConfig {
+  return {
+    mufrodat: { enabled: true, modes: ["choice", "pairs", "listen", "arrange"] },
+    tabirot: { enabled: true, modes: ["choice", "listen", "arrange", "dialogue"] },
+    uslub: { enabled: false, modes: ["choice", "arrange", "cloze"] },
+    qiroah: { enabled: false, modes: ["quran", "tasykil", "explore", "bedah", "detective", "reading"] },
+    nadzom: { enabled: false, modes: ["lanjutkan"] },
+    shorof: { enabled: false, modes: ["tabel"] },
+    ilal: { enabled: false, modes: ["langkah"] },
+  };
+}
+
+export function normalizeWebGameConfig(raw: unknown): WebGameConfig {
+  const base = createDefaultWebGameConfig();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return base;
+  const obj = raw as Record<string, unknown>;
+  for (const cat of Object.keys(WEB_GAME_META) as WebGameCategory[]) {
+    const entry = obj[cat];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const e = entry as Record<string, unknown>;
+    const allowedModes = new Set(WEB_GAME_META[cat].modes.map((m) => m.id));
+    const modes = Array.isArray(e.modes)
+      ? e.modes.map(String).filter((m) => allowedModes.has(m))
+      : base[cat].modes;
+    base[cat] = {
+      enabled: typeof e.enabled === "boolean" ? e.enabled : base[cat].enabled,
+      modes: modes.length > 0 ? [...new Set(modes)] : base[cat].modes,
+    };
+  }
+  return base;
+}
+
+export interface SiakadProgram {
+  id: string;
+  nama_indo: string;
+  nama_arab: string;
+  kategori: string;
+  durasiBulan: number;
+  isAkbarnas: boolean;
+}
+
+export interface CmsAdminSession {
+  userId: string;
+  username: string;
+  nama: string;
+  role: "ADMIN";
+  exp: number;
+}
+
 export interface Program {
   id: number;
   slug: string;
@@ -9,6 +147,12 @@ export interface Program {
   color: string;
   sort_order: number;
   is_active: boolean;
+  siakad_program_id: string | null;
+  siakad_program_name: string;
+  akbarnas_bulan: 1 | 2 | null;
+  enable_roblox: boolean;
+  enable_web: boolean;
+  web_game_config: WebGameConfig;
   chapter_count?: number;
   vocab_count?: number;
 }
@@ -17,6 +161,7 @@ export interface Chapter {
   id: number;
   program_id: number;
   chapter_number: number;
+  category: ChapterCategory;
   slug: string;
   name: string;
   description: string;
@@ -34,6 +179,11 @@ export interface Vocabulary {
   meaning: string;
   tip: string;
   sub_group: string;
+  context: string;
+  pattern: string;
+  blank: string;
+  explanation: string;
+  alternatives: string[];
   is_active: boolean;
 }
 
@@ -64,13 +214,13 @@ export interface CustomSession {
 export interface GameSettings {
   id: number;
   difficulty_preset: DifficultyPreset;
-  correct_tiles_per_round: number; // 1..12 dari 16 kotak arena
-  choices_per_round: number; // 2..4 pilihan jawaban unik per ronde
-  round_time_seconds: number; // 3..20 detik
-  time_decay_per_round: number; // pengurangan waktu tiap ronde (0..1.5 detik)
-  min_round_time_seconds: number; // batas minimum timer ronde
-  max_rounds: number; // 3..25 ronde
-  intermission_seconds: number; // 3..30 detik
+  correct_tiles_per_round: number;
+  choices_per_round: number;
+  round_time_seconds: number;
+  time_decay_per_round: number;
+  min_round_time_seconds: number;
+  max_rounds: number;
+  intermission_seconds: number;
   question_mode: QuestionMode;
   show_latin_hint: boolean;
   updated_at?: string;
@@ -95,6 +245,123 @@ export interface ProgramLeaderboard {
   programName: string;
   color: string;
   entries: PlayerStat[];
+}
+
+// ==================== WEB SPECIAL MODULES (PER PROGRAM) ====================
+export interface WebQiroahNote {
+  id?: number;
+  urutan: number;
+  judul: string;
+  isi: string;
+}
+
+export interface WebQiroahSpan {
+  id?: number;
+  start: number;
+  end: number;
+  jenis: "shigot" | "kalimat" | "irob" | "tanda_irob";
+  nilai: string;
+  catatan: string;
+  detektif_salah: string;
+  detektif_koreksi: string;
+  notes: WebQiroahNote[];
+}
+
+export interface WebQiroahRelation {
+  id?: number;
+  jenis: string;
+  dari: string;
+  ke: string;
+  label: string;
+  catatan: string;
+}
+
+export interface WebQiroahReadingTarget {
+  start: number;
+  end: number;
+  expected: "a" | "i" | "u";
+  note: string;
+  position: number;
+}
+
+export interface WebQiroahText {
+  id: number;
+  program_id: number;
+  judul: string;
+  teks: string;
+  bab: string;
+  urutan: number;
+  versi: number;
+  spans: WebQiroahSpan[];
+  relations: WebQiroahRelation[];
+  reading_revision: number;
+  reading_source_version: number;
+  reading_targets: WebQiroahReadingTarget[];
+}
+
+export interface WebNadzomVerse {
+  id: string;
+  chapter_id: string;
+  number: number;
+  arabic: string;
+  translation: string;
+  lines: string[];
+}
+
+export interface WebNadzomChapter {
+  id: string;
+  program_id: number;
+  title: string;
+  position: number;
+  verses: WebNadzomVerse[];
+}
+
+export interface WebShorofMauzun {
+  id: string;
+  chapter_id: string;
+  title: string;
+  base: string;
+  forms: Record<string, string>;
+  position: number;
+}
+
+export interface WebShorofChapter {
+  id: string;
+  program_id: number;
+  number: number;
+  title: string;
+  pattern: string;
+  representative: string;
+  source: string;
+  shighat: string[];
+  columnHeaders: string[];
+  mauzuns: WebShorofMauzun[];
+}
+
+export interface WebIlalGroup {
+  id: string;
+  program_id: number;
+  title: string;
+  range: string;
+  description: string;
+  position: number;
+}
+
+export interface WebIlalRule {
+  id: number;
+  program_id: number;
+  rule_number: number;
+  group_id: string;
+  title: string;
+  summary: string;
+  condition: string;
+  change: string;
+  outcome: string;
+  process: string[];
+  diagram: Record<string, unknown>;
+  notes: string[];
+  sourcePages: number[];
+  simulation: Record<string, unknown>;
 }
 
 export const DIFFICULTY_PRESETS: Record<

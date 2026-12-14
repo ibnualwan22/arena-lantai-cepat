@@ -3,7 +3,9 @@ import { getGameSettings, isNeonConfigured, listChapters, listPrograms, listVoca
 
 export const dynamic = "force-dynamic";
 
-// Endpoint JSON utama Mode Umum untuk Server Roblox (membuka semua program aktif + seluruh bab di dalamnya)
+// Endpoint JSON utama Mode Umum untuk Server Roblox.
+// Hanya menyertakan program aktif dengan enable_roblox = true,
+// dan hanya bab bertipe Mufrodat & Ta'birot (mengabaikan Uslub / modul khusus Web).
 export async function GET() {
   try {
     const [programs, chapters, vocabs, settings] = await Promise.all([
@@ -13,9 +15,14 @@ export async function GET() {
       getGameSettings(),
     ]);
 
-    const activePrograms = programs.filter((p) => p.is_active);
+    const activePrograms = programs.filter((p) => p.is_active && p.enable_roblox);
     const progMap = new Map(activePrograms.map((p) => [p.id, p]));
-    const activeChapters = chapters.filter((c) => c.is_active && progMap.has(c.program_id));
+    const activeChapters = chapters.filter(
+      (c) =>
+        c.is_active &&
+        progMap.has(c.program_id) &&
+        (c.category === "mufrodat" || c.category === "tabirot")
+    );
     const chapMap = new Map(activeChapters.map((c) => [c.id, c]));
 
     const entries = vocabs
@@ -29,7 +36,8 @@ export async function GET() {
           latin: "",
           meaning: v.meaning,
           tip: v.tip || "",
-          // group menggunakan program.slug agar vote pad Mode Umum memilih per Program (semua bab di dalamnya)!
+          category: chap.category,
+          // group menggunakan program.slug agar vote pad Mode Umum memilih per Program!
           group: prog.slug,
           programId: prog.id,
           programSlug: prog.slug,
@@ -56,6 +64,7 @@ export async function GET() {
         chapters: pChaps.map((c) => ({
           id: c.id,
           chapterNumber: c.chapter_number,
+          category: c.category,
           slug: c.slug,
           name: c.name,
           color: c.color,

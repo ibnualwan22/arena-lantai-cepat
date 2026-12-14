@@ -2,16 +2,25 @@ import { neon } from "@neondatabase/serverless";
 import fs from "fs";
 import path from "path";
 import { DEFAULT_SETTINGS, SEED_PROGRAMS } from "./seed-data";
-import type {
-  Chapter,
-  CustomSession,
-  DifficultyPreset,
-  GameSettings,
-  PlayerStat,
-  Program,
-  ProgramLeaderboard,
-  QuestionMode,
-  Vocabulary,
+import {
+  createDefaultWebGameConfig,
+  normalizeWebGameConfig,
+  type Chapter,
+  type ChapterCategory,
+  type CustomSession,
+  type DifficultyPreset,
+  type GameSettings,
+  type PlayerStat,
+  type Program,
+  type ProgramLeaderboard,
+  type QuestionMode,
+  type Vocabulary,
+  type WebGameConfig,
+  type WebIlalGroup,
+  type WebIlalRule,
+  type WebNadzomChapter,
+  type WebQiroahText,
+  type WebShorofChapter,
 } from "./types";
 
 const LOCAL_DB_PATH = path.join(process.cwd(), "data", "local-db.json");
@@ -29,11 +38,13 @@ interface ProgramStatRow {
   updated_at: string;
 }
 
-interface LocalStore {
+export interface LocalStore {
   nextProgramId?: number;
   nextChapterId: number;
   nextVocabId: number;
   nextSessionId?: number;
+  nextQiroahId?: number;
+  nextIlalRuleId?: number;
   programs?: Program[];
   chapters: Chapter[];
   vocabularies: Vocabulary[];
@@ -41,6 +52,12 @@ interface LocalStore {
   settings: GameSettings;
   playerStats?: PlayerStat[];
   programPlayerStats?: ProgramStatRow[];
+  consumedSsoJtis?: string[];
+  webQiroahTexts?: WebQiroahText[];
+  webNadzomChapters?: WebNadzomChapter[];
+  webShorofChapters?: WebShorofChapter[];
+  webIlalGroups?: WebIlalGroup[];
+  webIlalRules?: WebIlalRule[];
 }
 
 export function isNeonConfigured(): boolean {
@@ -48,7 +65,7 @@ export function isNeonConfigured(): boolean {
   return Boolean(url && (url.startsWith("postgres://") || url.startsWith("postgresql://")));
 }
 
-function getSql() {
+export function getSql() {
   const url = process.env.DATABASE_URL?.trim();
   if (!url) {
     throw new Error("DATABASE_URL belum dikonfigurasi");
@@ -56,8 +73,26 @@ function getSql() {
   return neon(url);
 }
 
+export async function notifyMufrodatunaCacheInvalidate(): Promise<void> {
+  const webhookUrl = process.env.MUFRODATUNA_WEBHOOK_URL?.trim();
+  if (!webhookUrl) return;
+  try {
+    await fetch(webhookUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(process.env.CMS_API_KEY ? { "x-api-key": process.env.CMS_API_KEY } : {}),
+      },
+      body: JSON.stringify({ source: "cms", ts: Date.now() }),
+      signal: AbortSignal.timeout(3000),
+    });
+  } catch {
+    // Best-effort cache invalidation
+  }
+}
+
 // ==================== LOCAL FALLBACK STORE ====================
-function readLocalStore(): LocalStore {
+export function readLocalStore(): LocalStore {
   if (!fs.existsSync(LOCAL_DB_PATH)) {
     const dir = path.dirname(LOCAL_DB_PATH);
     if (!fs.existsSync(dir)) {
@@ -80,6 +115,12 @@ function readLocalStore(): LocalStore {
         color: sp.color,
         sort_order: sp.sort_order,
         is_active: true,
+        siakad_program_id: null,
+        siakad_program_name: "",
+        akbarnas_bulan: null,
+        enable_roblox: true,
+        enable_web: true,
+        web_game_config: createDefaultWebGameConfig(),
       });
       for (const sc of sp.chapters) {
         const chapId = nextChapterId++;
@@ -87,6 +128,7 @@ function readLocalStore(): LocalStore {
           id: chapId,
           program_id: progId,
           chapter_number: sc.chapter_number,
+          category: "mufrodat",
           slug: sc.slug,
           name: sc.name,
           description: sc.description,
@@ -103,6 +145,11 @@ function readLocalStore(): LocalStore {
             meaning: v.meaning,
             tip: v.tip ?? "",
             sub_group: v.sub_group ?? sc.name,
+            context: "",
+            pattern: "",
+            blank: "",
+            explanation: "",
+            alternatives: [],
             is_active: true,
           });
         }
@@ -114,6 +161,8 @@ function readLocalStore(): LocalStore {
       nextChapterId,
       nextVocabId,
       nextSessionId: 1,
+      nextQiroahId: 1,
+      nextIlalRuleId: 1,
       programs,
       chapters,
       vocabularies,
@@ -121,6 +170,12 @@ function readLocalStore(): LocalStore {
       settings: { ...DEFAULT_SETTINGS, updated_at: new Date().toISOString() },
       playerStats: [],
       programPlayerStats: [],
+      consumedSsoJtis: [],
+      webQiroahTexts: [],
+      webNadzomChapters: [],
+      webShorofChapters: [],
+      webIlalGroups: [],
+      webIlalRules: [],
     };
     fs.writeFileSync(LOCAL_DB_PATH, JSON.stringify(initial, null, 2), "utf8");
     return initial;
@@ -129,7 +184,7 @@ function readLocalStore(): LocalStore {
   const parsed = JSON.parse(fs.readFileSync(LOCAL_DB_PATH, "utf8")) as LocalStore;
   let dirty = false;
 
-  // Seamless migration for older local-db.json without programs / chapter_number
+  // Seamless migration for older local-db.json without programs / chapter_number / web fields
   if (!parsed.programs || parsed.programs.length === 0) {
     parsed.programs = [
       {
@@ -140,11 +195,43 @@ function readLocalStore(): LocalStore {
         color: "#10B981",
         sort_order: 1,
         is_active: true,
+        siakad_program_id: null,
+        siakad_program_name: "",
+        akbarnas_bulan: null,
+        enable_roblox: true,
+        enable_web: true,
+        web_game_config: createDefaultWebGameConfig(),
       },
     ];
     parsed.nextProgramId = 2;
     dirty = true;
   }
+  parsed.programs.forEach((p) => {
+    if (p.siakad_program_id === undefined) {
+      p.siakad_program_id = null;
+      dirty = true;
+    }
+    if (p.siakad_program_name === undefined) {
+      p.siakad_program_name = "";
+      dirty = true;
+    }
+    if (p.akbarnas_bulan === undefined) {
+      p.akbarnas_bulan = null;
+      dirty = true;
+    }
+    if (p.enable_roblox === undefined) {
+      p.enable_roblox = true;
+      dirty = true;
+    }
+    if (p.enable_web === undefined) {
+      p.enable_web = true;
+      dirty = true;
+    }
+    if (!p.web_game_config) {
+      p.web_game_config = createDefaultWebGameConfig();
+      dirty = true;
+    }
+  });
   const defaultProgId = parsed.programs[0].id;
   parsed.chapters.forEach((c, idx) => {
     if (!c.program_id) {
@@ -155,6 +242,17 @@ function readLocalStore(): LocalStore {
       c.chapter_number = c.sort_order || idx + 1;
       dirty = true;
     }
+    if (!c.category) {
+      c.category = "mufrodat";
+      dirty = true;
+    }
+  });
+  parsed.vocabularies.forEach((v) => {
+    if (v.context === undefined) { v.context = ""; dirty = true; }
+    if (v.pattern === undefined) { v.pattern = ""; dirty = true; }
+    if (v.blank === undefined) { v.blank = ""; dirty = true; }
+    if (v.explanation === undefined) { v.explanation = ""; dirty = true; }
+    if (!Array.isArray(v.alternatives)) { v.alternatives = []; dirty = true; }
   });
   if (!parsed.customSessions) {
     parsed.customSessions = [];
@@ -163,6 +261,20 @@ function readLocalStore(): LocalStore {
   }
   if (!parsed.programPlayerStats) {
     parsed.programPlayerStats = [];
+    dirty = true;
+  }
+  if (!parsed.consumedSsoJtis) { parsed.consumedSsoJtis = []; dirty = true; }
+  if (!parsed.webQiroahTexts) { parsed.webQiroahTexts = []; dirty = true; }
+  if (!parsed.webNadzomChapters) { parsed.webNadzomChapters = []; dirty = true; }
+  if (!parsed.webShorofChapters) { parsed.webShorofChapters = []; dirty = true; }
+  if (!parsed.webIlalGroups) { parsed.webIlalGroups = []; dirty = true; }
+  if (!parsed.webIlalRules) { parsed.webIlalRules = []; dirty = true; }
+  if (!parsed.nextQiroahId) {
+    parsed.nextQiroahId = Math.max(0, ...parsed.webQiroahTexts.map((t) => t.id)) + 1;
+    dirty = true;
+  }
+  if (!parsed.nextIlalRuleId) {
+    parsed.nextIlalRuleId = Math.max(0, ...parsed.webIlalRules.map((r) => r.id)) + 1;
     dirty = true;
   }
   if (!parsed.nextProgramId) {
@@ -177,7 +289,7 @@ function readLocalStore(): LocalStore {
   return parsed;
 }
 
-function writeLocalStore(store: LocalStore) {
+export function writeLocalStore(store: LocalStore) {
   const dir = path.dirname(LOCAL_DB_PATH);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
@@ -188,7 +300,7 @@ function writeLocalStore(store: LocalStore) {
 // ==================== NEON INITIALIZATION & NON-DESTRUCTIVE MIGRATION ====================
 let neonInitPromise: Promise<void> | null = null;
 
-async function ensureNeonInitialized(): Promise<void> {
+export async function ensureNeonInitialized(): Promise<void> {
   if (!isNeonConfigured()) return;
   if (!neonInitPromise) {
     neonInitPromise = (async () => {
@@ -220,8 +332,15 @@ async function ensureNeonInitialized(): Promise<void> {
         )
       `;
       // Safe migrations for existing Neon tables
+      await sql`ALTER TABLE programs ADD COLUMN IF NOT EXISTS siakad_program_id TEXT NULL`;
+      await sql`ALTER TABLE programs ADD COLUMN IF NOT EXISTS siakad_program_name TEXT DEFAULT ''`;
+      await sql`ALTER TABLE programs ADD COLUMN IF NOT EXISTS akbarnas_bulan SMALLINT NULL`;
+      await sql`ALTER TABLE programs ADD COLUMN IF NOT EXISTS enable_roblox BOOLEAN NOT NULL DEFAULT TRUE`;
+      await sql`ALTER TABLE programs ADD COLUMN IF NOT EXISTS enable_web BOOLEAN NOT NULL DEFAULT TRUE`;
+      await sql`ALTER TABLE programs ADD COLUMN IF NOT EXISTS web_game_config JSONB NOT NULL DEFAULT '{}'::jsonb`;
       await sql`ALTER TABLE chapters ADD COLUMN IF NOT EXISTS program_id INT REFERENCES programs(id) ON DELETE CASCADE`;
       await sql`ALTER TABLE chapters ADD COLUMN IF NOT EXISTS chapter_number INT NOT NULL DEFAULT 1`;
+      await sql`ALTER TABLE chapters ADD COLUMN IF NOT EXISTS category VARCHAR(24) NOT NULL DEFAULT 'mufrodat'`;
 
       await sql`
         CREATE TABLE IF NOT EXISTS vocabularies (
@@ -242,6 +361,106 @@ async function ensureNeonInitialized(): Promise<void> {
       } catch {
         // already nullable
       }
+      await sql`ALTER TABLE vocabularies ADD COLUMN IF NOT EXISTS context TEXT NOT NULL DEFAULT ''`;
+      await sql`ALTER TABLE vocabularies ADD COLUMN IF NOT EXISTS pattern TEXT NOT NULL DEFAULT ''`;
+      await sql`ALTER TABLE vocabularies ADD COLUMN IF NOT EXISTS blank TEXT NOT NULL DEFAULT ''`;
+      await sql`ALTER TABLE vocabularies ADD COLUMN IF NOT EXISTS explanation TEXT NOT NULL DEFAULT ''`;
+      await sql`ALTER TABLE vocabularies ADD COLUMN IF NOT EXISTS alternatives JSONB NOT NULL DEFAULT '[]'::jsonb`;
+
+      await sql`
+        CREATE TABLE IF NOT EXISTS cms_sso_consumed_tokens (
+          jti TEXT PRIMARY KEY,
+          consumed_at TIMESTAMPTZ DEFAULT NOW()
+        )
+      `;
+
+      // Web Mufrodatuna special module tables (per program)
+      await sql`
+        CREATE TABLE IF NOT EXISTS web_qiroah_texts (
+          id SERIAL PRIMARY KEY,
+          program_id INT NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
+          judul TEXT NOT NULL,
+          teks TEXT NOT NULL,
+          bab TEXT NOT NULL DEFAULT 'Materi',
+          urutan INT NOT NULL DEFAULT 0,
+          versi INT NOT NULL DEFAULT 1,
+          spans JSONB NOT NULL DEFAULT '[]'::jsonb,
+          relations JSONB NOT NULL DEFAULT '[]'::jsonb,
+          reading_revision INT NOT NULL DEFAULT 0,
+          reading_source_version INT NOT NULL DEFAULT 0,
+          reading_targets JSONB NOT NULL DEFAULT '[]'::jsonb,
+          updated_at TIMESTAMPTZ DEFAULT NOW()
+        )
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS web_nadzom_chapters (
+          id TEXT PRIMARY KEY,
+          program_id INT NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          position INT NOT NULL DEFAULT 0
+        )
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS web_nadzom_verses (
+          id TEXT PRIMARY KEY,
+          chapter_id TEXT NOT NULL REFERENCES web_nadzom_chapters(id) ON DELETE CASCADE,
+          number INT NOT NULL,
+          arabic TEXT NOT NULL,
+          translation TEXT NOT NULL DEFAULT '',
+          lines JSONB NOT NULL DEFAULT '[]'::jsonb
+        )
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS web_shorof_chapters (
+          id TEXT PRIMARY KEY,
+          program_id INT NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
+          number INT NOT NULL,
+          title TEXT NOT NULL,
+          pattern TEXT NOT NULL DEFAULT '',
+          representative TEXT NOT NULL DEFAULT '',
+          source TEXT NOT NULL DEFAULT '',
+          shighat JSONB NOT NULL DEFAULT '[]'::jsonb,
+          column_headers JSONB NOT NULL DEFAULT '[]'::jsonb
+        )
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS web_shorof_mauzuns (
+          id TEXT PRIMARY KEY,
+          chapter_id TEXT NOT NULL REFERENCES web_shorof_chapters(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          base TEXT NOT NULL DEFAULT '',
+          forms JSONB NOT NULL DEFAULT '{}'::jsonb,
+          position INT NOT NULL DEFAULT 0
+        )
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS web_ilal_groups (
+          id TEXT PRIMARY KEY,
+          program_id INT NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          range TEXT NOT NULL DEFAULT '',
+          description TEXT NOT NULL DEFAULT '',
+          position INT NOT NULL DEFAULT 0
+        )
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS web_ilal_rules (
+          id SERIAL PRIMARY KEY,
+          program_id INT NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
+          rule_number INT NOT NULL,
+          group_id TEXT NOT NULL REFERENCES web_ilal_groups(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          summary TEXT NOT NULL DEFAULT '',
+          condition TEXT NOT NULL DEFAULT '',
+          change TEXT NOT NULL DEFAULT '',
+          outcome TEXT NOT NULL DEFAULT '',
+          process JSONB NOT NULL DEFAULT '[]'::jsonb,
+          diagram JSONB NOT NULL DEFAULT '{}'::jsonb,
+          notes JSONB NOT NULL DEFAULT '[]'::jsonb,
+          source_pages JSONB NOT NULL DEFAULT '[]'::jsonb,
+          simulation JSONB NOT NULL DEFAULT '{}'::jsonb
+        )
+      `;
 
       await sql`
         CREATE TABLE IF NOT EXISTS custom_sessions (
@@ -405,6 +624,55 @@ function clamp(n: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, n));
 }
 
+// ==================== SSO ANTI-REPLAY ====================
+export async function consumeSsoJti(jti: string): Promise<boolean> {
+  const clean = String(jti || "").trim();
+  if (!clean) return false;
+  if (!isNeonConfigured()) {
+    const store = readLocalStore();
+    if (!store.consumedSsoJtis) store.consumedSsoJtis = [];
+    if (store.consumedSsoJtis.includes(clean)) return false;
+    store.consumedSsoJtis.push(clean);
+    if (store.consumedSsoJtis.length > 500) {
+      store.consumedSsoJtis = store.consumedSsoJtis.slice(-500);
+    }
+    writeLocalStore(store);
+    return true;
+  }
+  await ensureNeonInitialized();
+  const sql = getSql();
+  const rows = await sql`
+    INSERT INTO cms_sso_consumed_tokens (jti)
+    VALUES (${clean})
+    ON CONFLICT (jti) DO NOTHING
+    RETURNING jti
+  `;
+  return rows.length > 0;
+}
+
+function normalizeChapterCategory(raw: unknown): ChapterCategory {
+  if (raw === "tabirot" || raw === "uslub") return raw;
+  return "mufrodat";
+}
+
+function normalizeAkbarnasBulan(raw: unknown): 1 | 2 | null {
+  if (raw === 1 || raw === "1") return 1;
+  if (raw === 2 || raw === "2") return 2;
+  return null;
+}
+
+function parseJsonField<T>(raw: unknown, fallback: T): T {
+  if (raw === null || raw === undefined) return fallback;
+  if (typeof raw === "string") {
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return fallback;
+    }
+  }
+  return raw as T;
+}
+
 // ==================== PROGRAMS CRUD ====================
 export async function listPrograms(): Promise<Program[]> {
   if (!isNeonConfigured()) {
@@ -416,6 +684,12 @@ export async function listPrograms(): Promise<Program[]> {
         const vocabCount = store.vocabularies.filter((v) => chapIds.has(v.chapter_id)).length;
         return {
           ...p,
+          siakad_program_id: p.siakad_program_id ?? null,
+          siakad_program_name: p.siakad_program_name ?? "",
+          akbarnas_bulan: normalizeAkbarnasBulan(p.akbarnas_bulan),
+          enable_roblox: p.enable_roblox ?? true,
+          enable_web: p.enable_web ?? true,
+          web_game_config: normalizeWebGameConfig(p.web_game_config),
           chapter_count: chaps.length,
           vocab_count: vocabCount,
         };
@@ -427,6 +701,9 @@ export async function listPrograms(): Promise<Program[]> {
   const sql = getSql();
   const rows = await sql`
     SELECT p.id, p.slug, p.name, p.description, p.color, p.sort_order, p.is_active,
+           p.siakad_program_id, COALESCE(p.siakad_program_name, '') AS siakad_program_name,
+           p.akbarnas_bulan, COALESCE(p.enable_roblox, TRUE) AS enable_roblox,
+           COALESCE(p.enable_web, TRUE) AS enable_web, p.web_game_config,
            COUNT(DISTINCT c.id)::int AS chapter_count,
            COUNT(v.id)::int AS vocab_count
     FROM programs p
@@ -443,6 +720,12 @@ export async function listPrograms(): Promise<Program[]> {
     color: String(r.color ?? "#10B981"),
     sort_order: Number(r.sort_order ?? 0),
     is_active: Boolean(r.is_active),
+    siakad_program_id: r.siakad_program_id ? String(r.siakad_program_id) : null,
+    siakad_program_name: String(r.siakad_program_name ?? ""),
+    akbarnas_bulan: normalizeAkbarnasBulan(r.akbarnas_bulan),
+    enable_roblox: Boolean(r.enable_roblox),
+    enable_web: Boolean(r.enable_web),
+    web_game_config: normalizeWebGameConfig(parseJsonField(r.web_game_config, {})),
     chapter_count: Number(r.chapter_count ?? 0),
     vocab_count: Number(r.vocab_count ?? 0),
   }));
@@ -455,12 +738,34 @@ export async function createProgram(input: {
   slug?: string;
   sort_order?: number;
   is_active?: boolean;
+  siakad_program_id?: string | null;
+  siakad_program_name?: string;
+  akbarnas_bulan?: 1 | 2 | null;
+  enable_roblox?: boolean;
+  enable_web?: boolean;
+  web_game_config?: Partial<WebGameConfig>;
 }): Promise<Program> {
   const baseSlug = slugify(input.slug?.trim() || input.name);
+  const siakadId = input.siakad_program_id ? String(input.siakad_program_id).trim() || null : null;
+  const siakadName = (input.siakad_program_name ?? "").trim();
+  const akbarnasBulan = normalizeAkbarnasBulan(input.akbarnas_bulan);
+  const enableRoblox = input.enable_roblox ?? true;
+  const enableWeb = input.enable_web ?? true;
+  const gameConfig = normalizeWebGameConfig(input.web_game_config);
 
   if (!isNeonConfigured()) {
     const store = readLocalStore();
     if (!store.programs) store.programs = [];
+    if (siakadId) {
+      const conflict = store.programs.find(
+        (p) => p.siakad_program_id === siakadId && (p.akbarnas_bulan ?? null) === akbarnasBulan
+      );
+      if (conflict) {
+        throw new Error(
+          `Program SIAKAD tersebut${akbarnasBulan ? ` (Bulan ${akbarnasBulan})` : ""} sudah terhubung ke "${conflict.name}".`
+        );
+      }
+    }
     let finalSlug = baseSlug;
     let suffix = 2;
     while (store.programs.some((p) => p.slug === finalSlug)) {
@@ -474,16 +779,37 @@ export async function createProgram(input: {
       color: input.color || "#10B981",
       sort_order: input.sort_order ?? store.programs.length + 1,
       is_active: input.is_active ?? true,
+      siakad_program_id: siakadId,
+      siakad_program_name: siakadName,
+      akbarnas_bulan: akbarnasBulan,
+      enable_roblox: enableRoblox,
+      enable_web: enableWeb,
+      web_game_config: gameConfig,
       chapter_count: 0,
       vocab_count: 0,
     };
     store.programs.push(created);
     writeLocalStore(store);
+    void notifyMufrodatunaCacheInvalidate();
     return created;
   }
 
   await ensureNeonInitialized();
   const sql = getSql();
+  if (siakadId) {
+    const dupLink = await sql`
+      SELECT id, name FROM programs
+      WHERE siakad_program_id = ${siakadId}
+        AND COALESCE(akbarnas_bulan, 0) = ${akbarnasBulan ?? 0}
+      LIMIT 1
+    `;
+    if (dupLink.length > 0) {
+      throw new Error(
+        `Program SIAKAD tersebut${akbarnasBulan ? ` (Bulan ${akbarnasBulan})` : ""} sudah terhubung ke "${String(dupLink[0].name)}".`
+      );
+    }
+  }
+
   let finalSlug = baseSlug;
   const dupCheck = await sql`SELECT slug FROM programs WHERE slug LIKE ${baseSlug + "%"}`;
   const used = new Set(dupCheck.map((r) => String(r.slug)));
@@ -494,18 +820,31 @@ export async function createProgram(input: {
   const nextSort = input.sort_order ?? Number(maxSortRow[0]?.m ?? 0) + 1;
 
   const rows = await sql`
-    INSERT INTO programs (slug, name, description, color, sort_order, is_active)
+    INSERT INTO programs (
+      slug, name, description, color, sort_order, is_active,
+      siakad_program_id, siakad_program_name, akbarnas_bulan,
+      enable_roblox, enable_web, web_game_config
+    )
     VALUES (
       ${finalSlug},
       ${input.name.trim()},
       ${(input.description ?? "").trim()},
       ${input.color || "#10B981"},
       ${nextSort},
-      ${input.is_active ?? true}
+      ${input.is_active ?? true},
+      ${siakadId},
+      ${siakadName},
+      ${akbarnasBulan},
+      ${enableRoblox},
+      ${enableWeb},
+      ${JSON.stringify(gameConfig)}::jsonb
     )
-    RETURNING id, slug, name, description, color, sort_order, is_active
+    RETURNING id, slug, name, description, color, sort_order, is_active,
+              siakad_program_id, siakad_program_name, akbarnas_bulan,
+              enable_roblox, enable_web, web_game_config
   `;
   const r = rows[0];
+  void notifyMufrodatunaCacheInvalidate();
   return {
     id: Number(r.id),
     slug: String(r.slug),
@@ -514,6 +853,12 @@ export async function createProgram(input: {
     color: String(r.color ?? "#10B981"),
     sort_order: Number(r.sort_order ?? 0),
     is_active: Boolean(r.is_active),
+    siakad_program_id: r.siakad_program_id ? String(r.siakad_program_id) : null,
+    siakad_program_name: String(r.siakad_program_name ?? ""),
+    akbarnas_bulan: normalizeAkbarnasBulan(r.akbarnas_bulan),
+    enable_roblox: Boolean(r.enable_roblox),
+    enable_web: Boolean(r.enable_web),
+    web_game_config: normalizeWebGameConfig(parseJsonField(r.web_game_config, {})),
     chapter_count: 0,
     vocab_count: 0,
   };
@@ -521,22 +866,69 @@ export async function createProgram(input: {
 
 export async function updateProgram(
   id: number,
-  patch: Partial<Pick<Program, "name" | "description" | "color" | "sort_order" | "is_active">>
+  patch: Partial<
+    Pick<
+      Program,
+      | "name"
+      | "description"
+      | "color"
+      | "sort_order"
+      | "is_active"
+      | "siakad_program_id"
+      | "siakad_program_name"
+      | "akbarnas_bulan"
+      | "enable_roblox"
+      | "enable_web"
+      | "web_game_config"
+    >
+  >
 ): Promise<Program | null> {
   if (!isNeonConfigured()) {
     const store = readLocalStore();
     if (!store.programs) return null;
     const idx = store.programs.findIndex((p) => p.id === id);
     if (idx === -1) return null;
+    const cur = store.programs[idx];
+    const nextSiakadId =
+      patch.siakad_program_id !== undefined
+        ? patch.siakad_program_id
+          ? String(patch.siakad_program_id).trim() || null
+          : null
+        : cur.siakad_program_id ?? null;
+    const nextBulan =
+      patch.akbarnas_bulan !== undefined
+        ? normalizeAkbarnasBulan(patch.akbarnas_bulan)
+        : normalizeAkbarnasBulan(cur.akbarnas_bulan);
+    if (nextSiakadId) {
+      const conflict = store.programs.find(
+        (p) => p.id !== id && p.siakad_program_id === nextSiakadId && (p.akbarnas_bulan ?? null) === nextBulan
+      );
+      if (conflict) {
+        throw new Error(
+          `Program SIAKAD tersebut${nextBulan ? ` (Bulan ${nextBulan})` : ""} sudah terhubung ke "${conflict.name}".`
+        );
+      }
+    }
     store.programs[idx] = {
-      ...store.programs[idx],
+      ...cur,
       ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
       ...(patch.description !== undefined ? { description: patch.description.trim() } : {}),
       ...(patch.color !== undefined ? { color: patch.color } : {}),
       ...(patch.sort_order !== undefined ? { sort_order: Number(patch.sort_order) } : {}),
       ...(patch.is_active !== undefined ? { is_active: Boolean(patch.is_active) } : {}),
+      siakad_program_id: nextSiakadId,
+      ...(patch.siakad_program_name !== undefined
+        ? { siakad_program_name: String(patch.siakad_program_name ?? "").trim() }
+        : {}),
+      akbarnas_bulan: nextBulan,
+      ...(patch.enable_roblox !== undefined ? { enable_roblox: Boolean(patch.enable_roblox) } : {}),
+      ...(patch.enable_web !== undefined ? { enable_web: Boolean(patch.enable_web) } : {}),
+      ...(patch.web_game_config !== undefined
+        ? { web_game_config: normalizeWebGameConfig(patch.web_game_config) }
+        : {}),
     };
     writeLocalStore(store);
+    void notifyMufrodatunaCacheInvalidate();
     return store.programs[idx];
   }
 
@@ -546,17 +938,65 @@ export async function updateProgram(
   if (curRows.length === 0) return null;
   const cur = curRows[0];
 
+  const nextSiakadId =
+    patch.siakad_program_id !== undefined
+      ? patch.siakad_program_id
+        ? String(patch.siakad_program_id).trim() || null
+        : null
+      : cur.siakad_program_id
+        ? String(cur.siakad_program_id)
+        : null;
+  const nextBulan =
+    patch.akbarnas_bulan !== undefined
+      ? normalizeAkbarnasBulan(patch.akbarnas_bulan)
+      : normalizeAkbarnasBulan(cur.akbarnas_bulan);
+
+  if (nextSiakadId) {
+    const dupLink = await sql`
+      SELECT id, name FROM programs
+      WHERE id <> ${id}
+        AND siakad_program_id = ${nextSiakadId}
+        AND COALESCE(akbarnas_bulan, 0) = ${nextBulan ?? 0}
+      LIMIT 1
+    `;
+    if (dupLink.length > 0) {
+      throw new Error(
+        `Program SIAKAD tersebut${nextBulan ? ` (Bulan ${nextBulan})` : ""} sudah terhubung ke "${String(dupLink[0].name)}".`
+      );
+    }
+  }
+
+  const nextGameConfig =
+    patch.web_game_config !== undefined
+      ? normalizeWebGameConfig(patch.web_game_config)
+      : normalizeWebGameConfig(parseJsonField(cur.web_game_config, {}));
+
   const rows = await sql`
     UPDATE programs
     SET name = ${patch.name !== undefined ? patch.name.trim() : String(cur.name)},
         description = ${patch.description !== undefined ? patch.description.trim() : String(cur.description ?? "")},
         color = ${patch.color !== undefined ? patch.color : String(cur.color ?? "#10B981")},
         sort_order = ${patch.sort_order !== undefined ? Number(patch.sort_order) : Number(cur.sort_order ?? 0)},
-        is_active = ${patch.is_active !== undefined ? Boolean(patch.is_active) : Boolean(cur.is_active)}
+        is_active = ${patch.is_active !== undefined ? Boolean(patch.is_active) : Boolean(cur.is_active)},
+        siakad_program_id = ${nextSiakadId},
+        siakad_program_name = ${
+          patch.siakad_program_name !== undefined
+            ? String(patch.siakad_program_name ?? "").trim()
+            : String(cur.siakad_program_name ?? "")
+        },
+        akbarnas_bulan = ${nextBulan},
+        enable_roblox = ${
+          patch.enable_roblox !== undefined ? Boolean(patch.enable_roblox) : Boolean(cur.enable_roblox ?? true)
+        },
+        enable_web = ${patch.enable_web !== undefined ? Boolean(patch.enable_web) : Boolean(cur.enable_web ?? true)},
+        web_game_config = ${JSON.stringify(nextGameConfig)}::jsonb
     WHERE id = ${id}
-    RETURNING id, slug, name, description, color, sort_order, is_active
+    RETURNING id, slug, name, description, color, sort_order, is_active,
+              siakad_program_id, siakad_program_name, akbarnas_bulan,
+              enable_roblox, enable_web, web_game_config
   `;
   const r = rows[0];
+  void notifyMufrodatunaCacheInvalidate();
   return {
     id: Number(r.id),
     slug: String(r.slug),
@@ -565,6 +1005,12 @@ export async function updateProgram(
     color: String(r.color ?? "#10B981"),
     sort_order: Number(r.sort_order ?? 0),
     is_active: Boolean(r.is_active),
+    siakad_program_id: r.siakad_program_id ? String(r.siakad_program_id) : null,
+    siakad_program_name: String(r.siakad_program_name ?? ""),
+    akbarnas_bulan: normalizeAkbarnasBulan(r.akbarnas_bulan),
+    enable_roblox: Boolean(r.enable_roblox),
+    enable_web: Boolean(r.enable_web),
+    web_game_config: normalizeWebGameConfig(parseJsonField(r.web_game_config, {})),
   };
 }
 
@@ -590,15 +1036,19 @@ export async function deleteProgram(id: number): Promise<boolean> {
 }
 
 // ==================== CHAPTERS CRUD ====================
-export async function listChapters(programId?: number): Promise<Chapter[]> {
+export async function listChapters(programId?: number, category?: ChapterCategory): Promise<Chapter[]> {
   if (!isNeonConfigured()) {
     const store = readLocalStore();
-    const list = programId
+    let list = programId
       ? store.chapters.filter((c) => c.program_id === programId)
       : store.chapters;
+    if (category) {
+      list = list.filter((c) => normalizeChapterCategory(c.category) === category);
+    }
     return list
       .map((c) => ({
         ...c,
+        category: normalizeChapterCategory(c.category),
         vocab_count: store.vocabularies.filter((v) => v.chapter_id === c.id).length,
       }))
       .sort((a, b) => a.program_id - b.program_id || a.chapter_number - b.chapter_number || a.sort_order - b.sort_order || a.id - b.id);
@@ -606,28 +1056,54 @@ export async function listChapters(programId?: number): Promise<Chapter[]> {
 
   await ensureNeonInitialized();
   const sql = getSql();
-  const rows = programId
-    ? await sql`
-        SELECT c.id, c.program_id, c.chapter_number, c.slug, c.name, c.description, c.color, c.sort_order, c.is_active,
-               COUNT(v.id)::int AS vocab_count
-        FROM chapters c
-        LEFT JOIN vocabularies v ON v.chapter_id = c.id
-        WHERE c.program_id = ${programId}
-        GROUP BY c.id
-        ORDER BY c.chapter_number ASC, c.sort_order ASC, c.id ASC
-      `
-    : await sql`
-        SELECT c.id, c.program_id, c.chapter_number, c.slug, c.name, c.description, c.color, c.sort_order, c.is_active,
-               COUNT(v.id)::int AS vocab_count
-        FROM chapters c
-        LEFT JOIN vocabularies v ON v.chapter_id = c.id
-        GROUP BY c.id
-        ORDER BY c.program_id ASC, c.chapter_number ASC, c.sort_order ASC, c.id ASC
-      `;
+  const rows =
+    programId && category
+      ? await sql`
+          SELECT c.id, c.program_id, c.chapter_number, COALESCE(c.category, 'mufrodat') AS category,
+                 c.slug, c.name, c.description, c.color, c.sort_order, c.is_active,
+                 COUNT(v.id)::int AS vocab_count
+          FROM chapters c
+          LEFT JOIN vocabularies v ON v.chapter_id = c.id
+          WHERE c.program_id = ${programId} AND COALESCE(c.category, 'mufrodat') = ${category}
+          GROUP BY c.id
+          ORDER BY c.chapter_number ASC, c.sort_order ASC, c.id ASC
+        `
+      : programId
+        ? await sql`
+            SELECT c.id, c.program_id, c.chapter_number, COALESCE(c.category, 'mufrodat') AS category,
+                   c.slug, c.name, c.description, c.color, c.sort_order, c.is_active,
+                   COUNT(v.id)::int AS vocab_count
+            FROM chapters c
+            LEFT JOIN vocabularies v ON v.chapter_id = c.id
+            WHERE c.program_id = ${programId}
+            GROUP BY c.id
+            ORDER BY c.chapter_number ASC, c.sort_order ASC, c.id ASC
+          `
+        : category
+          ? await sql`
+              SELECT c.id, c.program_id, c.chapter_number, COALESCE(c.category, 'mufrodat') AS category,
+                     c.slug, c.name, c.description, c.color, c.sort_order, c.is_active,
+                     COUNT(v.id)::int AS vocab_count
+              FROM chapters c
+              LEFT JOIN vocabularies v ON v.chapter_id = c.id
+              WHERE COALESCE(c.category, 'mufrodat') = ${category}
+              GROUP BY c.id
+              ORDER BY c.program_id ASC, c.chapter_number ASC, c.sort_order ASC, c.id ASC
+            `
+          : await sql`
+              SELECT c.id, c.program_id, c.chapter_number, COALESCE(c.category, 'mufrodat') AS category,
+                     c.slug, c.name, c.description, c.color, c.sort_order, c.is_active,
+                     COUNT(v.id)::int AS vocab_count
+              FROM chapters c
+              LEFT JOIN vocabularies v ON v.chapter_id = c.id
+              GROUP BY c.id
+              ORDER BY c.program_id ASC, c.chapter_number ASC, c.sort_order ASC, c.id ASC
+            `;
   return rows.map((r) => ({
     id: Number(r.id),
     program_id: Number(r.program_id ?? 1),
     chapter_number: Number(r.chapter_number ?? 1),
+    category: normalizeChapterCategory(r.category),
     slug: String(r.slug),
     name: String(r.name),
     description: String(r.description ?? ""),
@@ -641,6 +1117,7 @@ export async function listChapters(programId?: number): Promise<Chapter[]> {
 export async function createChapter(input: {
   program_id?: number;
   chapter_number?: number;
+  category?: ChapterCategory;
   name: string;
   description?: string;
   color?: string;
@@ -648,12 +1125,13 @@ export async function createChapter(input: {
   sort_order?: number;
   is_active?: boolean;
 }): Promise<Chapter> {
-  const baseSlug = slugify(input.slug?.trim() || input.name);
+  const category = normalizeChapterCategory(input.category);
+  const baseSlug = slugify(input.slug?.trim() || `${category}-${input.name}`);
 
   if (!isNeonConfigured()) {
     const store = readLocalStore();
     const progId = Number(input.program_id || store.programs?.[0]?.id || 1);
-    const sameProgChaps = store.chapters.filter((c) => c.program_id === progId);
+    const sameProgChaps = store.chapters.filter((c) => c.program_id === progId && normalizeChapterCategory(c.category) === category);
     const nextNum =
       input.chapter_number !== undefined && Number.isFinite(Number(input.chapter_number))
         ? Math.max(1, Math.floor(Number(input.chapter_number)))
@@ -668,6 +1146,7 @@ export async function createChapter(input: {
       id: store.nextChapterId++,
       program_id: progId,
       chapter_number: nextNum,
+      category,
       slug: finalSlug,
       name: input.name.trim(),
       description: (input.description ?? "").trim(),
@@ -678,6 +1157,7 @@ export async function createChapter(input: {
     };
     store.chapters.push(created);
     writeLocalStore(store);
+    void notifyMufrodatunaCacheInvalidate();
     return created;
   }
 
@@ -696,17 +1176,22 @@ export async function createChapter(input: {
   let suffix = 2;
   while (used.has(finalSlug)) finalSlug = `${baseSlug}-${suffix++}`;
 
-  const maxNumRow = await sql`SELECT COALESCE(MAX(chapter_number), 0)::int AS m FROM chapters WHERE program_id = ${progId}`;
+  const maxNumRow = await sql`
+    SELECT COALESCE(MAX(chapter_number), 0)::int AS m
+    FROM chapters
+    WHERE program_id = ${progId} AND COALESCE(category, 'mufrodat') = ${category}
+  `;
   const nextNum =
     input.chapter_number !== undefined && Number.isFinite(Number(input.chapter_number))
       ? Math.max(1, Math.floor(Number(input.chapter_number)))
       : Number(maxNumRow[0]?.m ?? 0) + 1;
 
   const rows = await sql`
-    INSERT INTO chapters (program_id, chapter_number, slug, name, description, color, sort_order, is_active)
+    INSERT INTO chapters (program_id, chapter_number, category, slug, name, description, color, sort_order, is_active)
     VALUES (
       ${progId},
       ${nextNum},
+      ${category},
       ${finalSlug},
       ${input.name.trim()},
       ${(input.description ?? "").trim()},
@@ -714,13 +1199,15 @@ export async function createChapter(input: {
       ${input.sort_order ?? nextNum},
       ${input.is_active ?? true}
     )
-    RETURNING id, program_id, chapter_number, slug, name, description, color, sort_order, is_active
+    RETURNING id, program_id, chapter_number, category, slug, name, description, color, sort_order, is_active
   `;
   const r = rows[0];
+  void notifyMufrodatunaCacheInvalidate();
   return {
     id: Number(r.id),
     program_id: Number(r.program_id),
     chapter_number: Number(r.chapter_number),
+    category: normalizeChapterCategory(r.category),
     slug: String(r.slug),
     name: String(r.name),
     description: String(r.description ?? ""),
@@ -733,7 +1220,7 @@ export async function createChapter(input: {
 
 export async function updateChapter(
   id: number,
-  patch: Partial<Pick<Chapter, "program_id" | "chapter_number" | "name" | "description" | "color" | "sort_order" | "is_active">>
+  patch: Partial<Pick<Chapter, "program_id" | "chapter_number" | "category" | "name" | "description" | "color" | "sort_order" | "is_active">>
 ): Promise<Chapter | null> {
   if (!isNeonConfigured()) {
     const store = readLocalStore();
@@ -743,6 +1230,7 @@ export async function updateChapter(
       ...store.chapters[idx],
       ...(patch.program_id !== undefined ? { program_id: Number(patch.program_id) } : {}),
       ...(patch.chapter_number !== undefined ? { chapter_number: Math.max(1, Math.floor(Number(patch.chapter_number))) } : {}),
+      ...(patch.category !== undefined ? { category: normalizeChapterCategory(patch.category) } : {}),
       ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
       ...(patch.description !== undefined ? { description: patch.description.trim() } : {}),
       ...(patch.color !== undefined ? { color: patch.color } : {}),
@@ -750,6 +1238,7 @@ export async function updateChapter(
       ...(patch.is_active !== undefined ? { is_active: Boolean(patch.is_active) } : {}),
     };
     writeLocalStore(store);
+    void notifyMufrodatunaCacheInvalidate();
     return store.chapters[idx];
   }
 
@@ -763,19 +1252,22 @@ export async function updateChapter(
     UPDATE chapters
     SET program_id = ${patch.program_id !== undefined ? Number(patch.program_id) : Number(cur.program_id)},
         chapter_number = ${patch.chapter_number !== undefined ? Math.max(1, Math.floor(Number(patch.chapter_number))) : Number(cur.chapter_number ?? 1)},
+        category = ${patch.category !== undefined ? normalizeChapterCategory(patch.category) : normalizeChapterCategory(cur.category)},
         name = ${patch.name !== undefined ? patch.name.trim() : String(cur.name)},
         description = ${patch.description !== undefined ? patch.description.trim() : String(cur.description ?? "")},
         color = ${patch.color !== undefined ? patch.color : String(cur.color ?? "#10B981")},
         sort_order = ${patch.sort_order !== undefined ? Number(patch.sort_order) : Number(cur.sort_order ?? 0)},
         is_active = ${patch.is_active !== undefined ? Boolean(patch.is_active) : Boolean(cur.is_active)}
     WHERE id = ${id}
-    RETURNING id, program_id, chapter_number, slug, name, description, color, sort_order, is_active
+    RETURNING id, program_id, chapter_number, category, slug, name, description, color, sort_order, is_active
   `;
   const r = rows[0];
+  void notifyMufrodatunaCacheInvalidate();
   return {
     id: Number(r.id),
     program_id: Number(r.program_id),
     chapter_number: Number(r.chapter_number),
+    category: normalizeChapterCategory(r.category),
     slug: String(r.slug),
     name: String(r.name),
     description: String(r.description ?? ""),
@@ -801,27 +1293,48 @@ export async function deleteChapter(id: number): Promise<boolean> {
   return rows.length > 0;
 }
 
-// ==================== VOCABULARIES CRUD (Arab + Arti saja; latin opsional) ====================
+// ==================== VOCABULARIES CRUD (Mufrodat, Ta'birot, Uslub) ====================
+function normalizeAlternatives(raw: unknown): string[] {
+  const arr = parseJsonField<unknown>(raw, []);
+  if (!Array.isArray(arr)) return [];
+  return arr.map((a) => String(a || "").trim()).filter(Boolean).slice(0, 10);
+}
+
 export async function listVocabularies(chapterId?: number): Promise<Vocabulary[]> {
   if (!isNeonConfigured()) {
     const store = readLocalStore();
     const list = chapterId
       ? store.vocabularies.filter((v) => v.chapter_id === chapterId)
       : store.vocabularies;
-    return [...list].sort((a, b) => a.id - b.id);
+    return [...list]
+      .map((v) => ({
+        ...v,
+        context: v.context ?? "",
+        pattern: v.pattern ?? "",
+        blank: v.blank ?? "",
+        explanation: v.explanation ?? "",
+        alternatives: Array.isArray(v.alternatives) ? v.alternatives : [],
+      }))
+      .sort((a, b) => a.id - b.id);
   }
 
   await ensureNeonInitialized();
   const sql = getSql();
   const rows = chapterId
     ? await sql`
-        SELECT id, chapter_id, arabic, COALESCE(latin, '') AS latin, meaning, tip, sub_group, is_active
+        SELECT id, chapter_id, arabic, COALESCE(latin, '') AS latin, meaning, tip, sub_group,
+               COALESCE(context, '') AS context, COALESCE(pattern, '') AS pattern,
+               COALESCE(blank, '') AS blank, COALESCE(explanation, '') AS explanation,
+               COALESCE(alternatives, '[]'::jsonb) AS alternatives, is_active
         FROM vocabularies
         WHERE chapter_id = ${chapterId}
         ORDER BY id ASC
       `
     : await sql`
-        SELECT id, chapter_id, arabic, COALESCE(latin, '') AS latin, meaning, tip, sub_group, is_active
+        SELECT id, chapter_id, arabic, COALESCE(latin, '') AS latin, meaning, tip, sub_group,
+               COALESCE(context, '') AS context, COALESCE(pattern, '') AS pattern,
+               COALESCE(blank, '') AS blank, COALESCE(explanation, '') AS explanation,
+               COALESCE(alternatives, '[]'::jsonb) AS alternatives, is_active
         FROM vocabularies
         ORDER BY chapter_id ASC, id ASC
       `;
@@ -834,6 +1347,11 @@ export async function listVocabularies(chapterId?: number): Promise<Vocabulary[]
     meaning: String(r.meaning),
     tip: String(r.tip ?? ""),
     sub_group: String(r.sub_group ?? "Umum"),
+    context: String(r.context ?? ""),
+    pattern: String(r.pattern ?? ""),
+    blank: String(r.blank ?? ""),
+    explanation: String(r.explanation ?? ""),
+    alternatives: normalizeAlternatives(r.alternatives),
     is_active: Boolean(r.is_active),
   }));
 }
@@ -846,6 +1364,11 @@ export async function createVocabularies(
     meaning: string;
     tip?: string;
     sub_group?: string;
+    context?: string;
+    pattern?: string;
+    blank?: string;
+    explanation?: string;
+    alternatives?: string[];
     is_active?: boolean;
   }[]
 ): Promise<Vocabulary[]> {
@@ -861,12 +1384,18 @@ export async function createVocabularies(
         meaning: item.meaning.trim(),
         tip: (item.tip ?? "").trim(),
         sub_group: (item.sub_group ?? "Umum").trim() || "Umum",
+        context: (item.context ?? "").trim(),
+        pattern: (item.pattern ?? "").trim(),
+        blank: (item.blank ?? "").trim(),
+        explanation: (item.explanation ?? "").trim(),
+        alternatives: normalizeAlternatives(item.alternatives ?? []),
         is_active: item.is_active ?? true,
       };
       store.vocabularies.push(v);
       created.push(v);
     }
     writeLocalStore(store);
+    void notifyMufrodatunaCacheInvalidate();
     return created;
   }
 
@@ -874,8 +1403,12 @@ export async function createVocabularies(
   const sql = getSql();
   const created: Vocabulary[] = [];
   for (const item of items) {
+    const alts = normalizeAlternatives(item.alternatives ?? []);
     const rows = await sql`
-      INSERT INTO vocabularies (chapter_id, arabic, latin, meaning, tip, sub_group, is_active)
+      INSERT INTO vocabularies (
+        chapter_id, arabic, latin, meaning, tip, sub_group,
+        context, pattern, blank, explanation, alternatives, is_active
+      )
       VALUES (
         ${Number(item.chapter_id)},
         ${item.arabic.trim()},
@@ -883,9 +1416,17 @@ export async function createVocabularies(
         ${item.meaning.trim()},
         ${(item.tip ?? "").trim()},
         ${(item.sub_group ?? "Umum").trim() || "Umum"},
+        ${(item.context ?? "").trim()},
+        ${(item.pattern ?? "").trim()},
+        ${(item.blank ?? "").trim()},
+        ${(item.explanation ?? "").trim()},
+        ${JSON.stringify(alts)}::jsonb,
         ${item.is_active ?? true}
       )
-      RETURNING id, chapter_id, arabic, COALESCE(latin, '') AS latin, meaning, tip, sub_group, is_active
+      RETURNING id, chapter_id, arabic, COALESCE(latin, '') AS latin, meaning, tip, sub_group,
+                COALESCE(context, '') AS context, COALESCE(pattern, '') AS pattern,
+                COALESCE(blank, '') AS blank, COALESCE(explanation, '') AS explanation,
+                COALESCE(alternatives, '[]'::jsonb) AS alternatives, is_active
     `;
     const r = rows[0];
     created.push({
@@ -896,15 +1437,37 @@ export async function createVocabularies(
       meaning: String(r.meaning),
       tip: String(r.tip ?? ""),
       sub_group: String(r.sub_group ?? "Umum"),
+      context: String(r.context ?? ""),
+      pattern: String(r.pattern ?? ""),
+      blank: String(r.blank ?? ""),
+      explanation: String(r.explanation ?? ""),
+      alternatives: normalizeAlternatives(r.alternatives),
       is_active: Boolean(r.is_active),
     });
   }
+  void notifyMufrodatunaCacheInvalidate();
   return created;
 }
 
 export async function updateVocabulary(
   id: number,
-  patch: Partial<Pick<Vocabulary, "chapter_id" | "arabic" | "latin" | "meaning" | "tip" | "sub_group" | "is_active">>
+  patch: Partial<
+    Pick<
+      Vocabulary,
+      | "chapter_id"
+      | "arabic"
+      | "latin"
+      | "meaning"
+      | "tip"
+      | "sub_group"
+      | "context"
+      | "pattern"
+      | "blank"
+      | "explanation"
+      | "alternatives"
+      | "is_active"
+    >
+  >
 ): Promise<Vocabulary | null> {
   if (!isNeonConfigured()) {
     const store = readLocalStore();
@@ -918,9 +1481,15 @@ export async function updateVocabulary(
       ...(patch.meaning !== undefined ? { meaning: patch.meaning.trim() } : {}),
       ...(patch.tip !== undefined ? { tip: patch.tip.trim() } : {}),
       ...(patch.sub_group !== undefined ? { sub_group: patch.sub_group.trim() || "Umum" } : {}),
+      ...(patch.context !== undefined ? { context: patch.context.trim() } : {}),
+      ...(patch.pattern !== undefined ? { pattern: patch.pattern.trim() } : {}),
+      ...(patch.blank !== undefined ? { blank: patch.blank.trim() } : {}),
+      ...(patch.explanation !== undefined ? { explanation: patch.explanation.trim() } : {}),
+      ...(patch.alternatives !== undefined ? { alternatives: normalizeAlternatives(patch.alternatives) } : {}),
       ...(patch.is_active !== undefined ? { is_active: Boolean(patch.is_active) } : {}),
     };
     writeLocalStore(store);
+    void notifyMufrodatunaCacheInvalidate();
     return store.vocabularies[idx];
   }
 
@@ -930,6 +1499,11 @@ export async function updateVocabulary(
   if (curRows.length === 0) return null;
   const cur = curRows[0];
 
+  const nextAlts =
+    patch.alternatives !== undefined
+      ? normalizeAlternatives(patch.alternatives)
+      : normalizeAlternatives(cur.alternatives);
+
   const rows = await sql`
     UPDATE vocabularies
     SET chapter_id = ${patch.chapter_id !== undefined ? Number(patch.chapter_id) : Number(cur.chapter_id)},
@@ -938,11 +1512,20 @@ export async function updateVocabulary(
         meaning = ${patch.meaning !== undefined ? patch.meaning.trim() : String(cur.meaning)},
         tip = ${patch.tip !== undefined ? patch.tip.trim() : String(cur.tip ?? "")},
         sub_group = ${patch.sub_group !== undefined ? (patch.sub_group.trim() || "Umum") : String(cur.sub_group ?? "Umum")},
+        context = ${patch.context !== undefined ? patch.context.trim() : String(cur.context ?? "")},
+        pattern = ${patch.pattern !== undefined ? patch.pattern.trim() : String(cur.pattern ?? "")},
+        blank = ${patch.blank !== undefined ? patch.blank.trim() : String(cur.blank ?? "")},
+        explanation = ${patch.explanation !== undefined ? patch.explanation.trim() : String(cur.explanation ?? "")},
+        alternatives = ${JSON.stringify(nextAlts)}::jsonb,
         is_active = ${patch.is_active !== undefined ? Boolean(patch.is_active) : Boolean(cur.is_active)}
     WHERE id = ${id}
-    RETURNING id, chapter_id, arabic, COALESCE(latin, '') AS latin, meaning, tip, sub_group, is_active
+    RETURNING id, chapter_id, arabic, COALESCE(latin, '') AS latin, meaning, tip, sub_group,
+              COALESCE(context, '') AS context, COALESCE(pattern, '') AS pattern,
+              COALESCE(blank, '') AS blank, COALESCE(explanation, '') AS explanation,
+              COALESCE(alternatives, '[]'::jsonb) AS alternatives, is_active
   `;
   const r = rows[0];
+  void notifyMufrodatunaCacheInvalidate();
   return {
     id: Number(r.id),
     chapter_id: Number(r.chapter_id),
@@ -951,6 +1534,11 @@ export async function updateVocabulary(
     meaning: String(r.meaning),
     tip: String(r.tip ?? ""),
     sub_group: String(r.sub_group ?? "Umum"),
+    context: String(r.context ?? ""),
+    pattern: String(r.pattern ?? ""),
+    blank: String(r.blank ?? ""),
+    explanation: String(r.explanation ?? ""),
+    alternatives: normalizeAlternatives(r.alternatives),
     is_active: Boolean(r.is_active),
   };
 }
@@ -991,7 +1579,14 @@ export async function listCustomSessions(): Promise<CustomSession[]> {
   const countVocabsForSession = (programId: number, fromNum: number, toNum: number) => {
     const matchingChaps = new Set(
       chapters
-        .filter((c) => c.program_id === programId && c.is_active && c.chapter_number >= fromNum && c.chapter_number <= toNum)
+        .filter(
+          (c) =>
+            c.program_id === programId &&
+            c.is_active &&
+            (c.category === "mufrodat" || c.category === "tabirot") &&
+            c.chapter_number >= fromNum &&
+            c.chapter_number <= toNum
+        )
         .map((c) => c.id)
     );
     return vocabs.filter((v) => v.is_active && matchingChaps.has(v.chapter_id)).length;
