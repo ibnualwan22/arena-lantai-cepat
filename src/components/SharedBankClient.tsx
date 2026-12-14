@@ -7,6 +7,7 @@ import {
   Check,
   Database,
   Edit3,
+  FileSpreadsheet,
   FolderPlus,
   Gamepad2,
   Globe,
@@ -20,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import type { Chapter, ChapterCategory, Program, SiakadProgram, Vocabulary } from "@/lib/types";
+import ExcelImportModal from "./ExcelImportModal";
 
 const COLORS = [
   "#10B981",
@@ -89,8 +91,9 @@ export default function SharedBankClient() {
     is_active: true,
   });
 
-  // Bulk import state
+  // Bulk & Excel import state
   const [showBulkModal, setShowBulkModal] = useState(false);
+  const [showExcelModal, setShowExcelModal] = useState(false);
   const [bulkText, setBulkText] = useState("");
 
   const showToast = useCallback((msg: string, type: "ok" | "err" = "ok") => {
@@ -758,14 +761,22 @@ export default function SharedBankClient() {
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                disabled={!selectedChapter}
+                onClick={() => setShowExcelModal(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 border border-amber-500/40 hover:bg-amber-500/30 disabled:opacity-40 text-xs font-bold text-amber-200"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Import Excel</span>
+              </button>
               <button
                 disabled={!selectedChapter}
                 onClick={() => setShowBulkModal(true)}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-semibold text-slate-200"
               >
                 <Upload className="w-3.5 h-3.5" />
-                <span>Import Massal</span>
+                <span>Teks Massal</span>
               </button>
               <button
                 disabled={!selectedChapter}
@@ -1273,6 +1284,20 @@ export default function SharedBankClient() {
             </form>
           </div>
         </div>
+      )}
+      {/* Modal Import Excel (Mufrodat / Ta'birot) */}
+      {selectedChapter && (
+        <ExcelImportModal
+          open={showExcelModal}
+          onClose={() => setShowExcelModal(false)}
+          chapterId={selectedChapter.id}
+          chapterName={selectedChapter.name}
+          category={selectedChapter.category === "tabirot" ? "tabirot" : "mufrodat"}
+          onImported={(count) => {
+            showToast(`Berhasil mengimpor ${count} materi dari Excel`);
+            void loadAll();
+          }}
+        />
       )}
     </div>
   );

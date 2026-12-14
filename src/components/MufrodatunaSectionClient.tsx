@@ -7,6 +7,7 @@ import {
   BookOpen,
   Check,
   Edit3,
+  FileSpreadsheet,
   FolderPlus,
   Globe,
   Link2,
@@ -28,6 +29,7 @@ import {
   type WebGameConfig,
 } from "@/lib/types";
 import WebSpecialEditors from "./WebSpecialEditors";
+import ExcelImportModal from "./ExcelImportModal";
 
 type SubTab = "config" | "uslub" | "qiroah" | "nadzom" | "shorof" | "ilal";
 
@@ -50,6 +52,7 @@ export default function MufrodatunaSectionClient() {
   const [newUslubChapName, setNewUslubChapName] = useState("");
   const [newUslubChapDesc, setNewUslubChapDesc] = useState("");
   const [showUslubItemModal, setShowUslubItemModal] = useState(false);
+  const [showUslubExcelModal, setShowUslubExcelModal] = useState(false);
   const [editingUslubItem, setEditingUslubItem] = useState<Vocabulary | null>(null);
   const [uslubForm, setUslubForm] = useState({
     arabic: "",
@@ -478,20 +481,30 @@ export default function MufrodatunaSectionClient() {
           </div>
 
           <div className="lg:col-span-8 rounded-2xl bg-slate-900/70 border border-slate-800 p-4 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-white">Daftar Pola Kalimat (Uslub)</h3>
-              <button
-                disabled={!selectedUslubChapId}
-                onClick={() => {
-                  setEditingUslubItem(null);
-                  setUslubForm({ arabic: "", meaning: "", pattern: "", blank: "", explanation: "" });
-                  setShowUslubItemModal(true);
-                }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 disabled:opacity-40 text-slate-950 text-xs font-bold"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Tambah Pola</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  disabled={!selectedUslubChapId}
+                  onClick={() => setShowUslubExcelModal(true)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 border border-amber-500/40 hover:bg-amber-500/30 disabled:opacity-40 text-amber-200 text-xs font-bold"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Import Excel</span>
+                </button>
+                <button
+                  disabled={!selectedUslubChapId}
+                  onClick={() => {
+                    setEditingUslubItem(null);
+                    setUslubForm({ arabic: "", meaning: "", pattern: "", blank: "", explanation: "" });
+                    setShowUslubItemModal(true);
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 disabled:opacity-40 text-slate-950 text-xs font-bold"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah Pola</span>
+                </button>
+              </div>
             </div>
             <div className="space-y-2">
               {uslubItems.map((item) => (
@@ -655,6 +668,22 @@ export default function MufrodatunaSectionClient() {
             </form>
           </div>
         </div>
+      )}
+      {/* Modal Import Excel Uslub */}
+      {selectedUslubChapId && (
+        <ExcelImportModal
+          open={showUslubExcelModal}
+          onClose={() => setShowUslubExcelModal(false)}
+          chapterId={selectedUslubChapId}
+          chapterName={
+            uslubChapters.find((c) => c.id === selectedUslubChapId)?.name || "Bab Uslub"
+          }
+          category="uslub"
+          onImported={(count) => {
+            showToast(`Berhasil mengimpor ${count} pola Uslub dari Excel`);
+            void loadAll();
+          }}
+        />
       )}
     </div>
   );
