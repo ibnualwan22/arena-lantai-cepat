@@ -195,3 +195,19 @@ CREATE TABLE IF NOT EXISTS web_ilal_rules (
   source_pages JSONB NOT NULL DEFAULT '[]'::jsonb,
   simulation JSONB NOT NULL DEFAULT '{}'::jsonb
 );
+
+CREATE TABLE IF NOT EXISTS web_kalam_themes (
+  id SERIAL PRIMARY KEY,
+  program_id INT NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  title_arab TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  role_ai TEXT NOT NULL DEFAULT '',
+  role_santri TEXT NOT NULL DEFAULT '',
+  level VARCHAR(24) NOT NULL DEFAULT 'pemula',
+  target_vocab TEXT NOT NULL DEFAULT '',
+  custom_instruction TEXT NOT NULL DEFAULT '',
+  sort_order INT NOT NULL DEFAULT 0,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);

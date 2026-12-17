@@ -18,6 +18,7 @@ import {
   type WebGameConfig,
   type WebIlalGroup,
   type WebIlalRule,
+  type WebKalamTheme,
   type WebNadzomChapter,
   type WebQiroahText,
   type WebShorofChapter,
@@ -45,6 +46,7 @@ export interface LocalStore {
   nextSessionId?: number;
   nextQiroahId?: number;
   nextIlalRuleId?: number;
+  nextKalamThemeId?: number;
   programs?: Program[];
   chapters: Chapter[];
   vocabularies: Vocabulary[];
@@ -58,6 +60,7 @@ export interface LocalStore {
   webShorofChapters?: WebShorofChapter[];
   webIlalGroups?: WebIlalGroup[];
   webIlalRules?: WebIlalRule[];
+  webKalamThemes?: WebKalamTheme[];
 }
 
 export function isNeonConfigured(): boolean {
@@ -163,6 +166,7 @@ export function readLocalStore(): LocalStore {
       nextSessionId: 1,
       nextQiroahId: 1,
       nextIlalRuleId: 1,
+      nextKalamThemeId: 1,
       programs,
       chapters,
       vocabularies,
@@ -176,6 +180,7 @@ export function readLocalStore(): LocalStore {
       webShorofChapters: [],
       webIlalGroups: [],
       webIlalRules: [],
+      webKalamThemes: [],
     };
     fs.writeFileSync(LOCAL_DB_PATH, JSON.stringify(initial, null, 2), "utf8");
     return initial;
@@ -269,6 +274,11 @@ export function readLocalStore(): LocalStore {
   if (!parsed.webShorofChapters) { parsed.webShorofChapters = []; dirty = true; }
   if (!parsed.webIlalGroups) { parsed.webIlalGroups = []; dirty = true; }
   if (!parsed.webIlalRules) { parsed.webIlalRules = []; dirty = true; }
+  if (!parsed.webKalamThemes) { parsed.webKalamThemes = []; dirty = true; }
+  if (!parsed.nextKalamThemeId) {
+    parsed.nextKalamThemeId = Math.max(0, ...parsed.webKalamThemes.map((t) => t.id)) + 1;
+    dirty = true;
+  }
   if (!parsed.nextQiroahId) {
     parsed.nextQiroahId = Math.max(0, ...parsed.webQiroahTexts.map((t) => t.id)) + 1;
     dirty = true;
@@ -459,6 +469,23 @@ export async function ensureNeonInitialized(): Promise<void> {
           notes JSONB NOT NULL DEFAULT '[]'::jsonb,
           source_pages JSONB NOT NULL DEFAULT '[]'::jsonb,
           simulation JSONB NOT NULL DEFAULT '{}'::jsonb
+        )
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS web_kalam_themes (
+          id SERIAL PRIMARY KEY,
+          program_id INT NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          title_arab TEXT NOT NULL DEFAULT '',
+          description TEXT NOT NULL DEFAULT '',
+          role_ai TEXT NOT NULL DEFAULT '',
+          role_santri TEXT NOT NULL DEFAULT '',
+          level VARCHAR(24) NOT NULL DEFAULT 'pemula',
+          target_vocab TEXT NOT NULL DEFAULT '',
+          custom_instruction TEXT NOT NULL DEFAULT '',
+          sort_order INT NOT NULL DEFAULT 0,
+          is_active BOOLEAN NOT NULL DEFAULT TRUE,
+          created_at TIMESTAMPTZ DEFAULT NOW()
         )
       `;
 

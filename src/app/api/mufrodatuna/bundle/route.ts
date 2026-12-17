@@ -3,6 +3,7 @@ import { validateExternalCmsApiKey } from "@/lib/auth";
 import { listChapters, listPrograms, listVocabularies } from "@/lib/db";
 import {
   listWebIlalData,
+  listWebKalamThemes,
   listWebNadzomChapters,
   listWebQiroahTexts,
   listWebShorofChapters,
@@ -20,7 +21,7 @@ export async function GET(req: Request) {
   }
 
   try {
-    const [programs, chapters, vocabs, qiroahTexts, nadzomChapters, shorofChapters, ilalData] =
+    const [programs, chapters, vocabs, qiroahTexts, nadzomChapters, shorofChapters, ilalData, kalamThemes] =
       await Promise.all([
         listPrograms(),
         listChapters(),
@@ -29,6 +30,7 @@ export async function GET(req: Request) {
         listWebNadzomChapters(),
         listWebShorofChapters(),
         listWebIlalData(),
+        listWebKalamThemes(),
       ]);
 
     const activePrograms = programs.filter((p) => p.is_active && p.enable_web);
@@ -86,6 +88,7 @@ export async function GET(req: Request) {
           groups: ilalData.groups.filter((g) => activeProgIds.has(g.program_id)),
           rules: ilalData.rules.filter((r) => activeProgIds.has(r.program_id)),
         },
+        kalam: kalamThemes.filter((t) => activeProgIds.has(t.program_id) && t.is_active),
       },
       {
         headers: {

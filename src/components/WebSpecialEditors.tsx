@@ -3,8 +3,10 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Download, Edit3, Plus, Save, Trash2 } from "lucide-react";
 import type {
+  KalamLevel,
   WebIlalGroup,
   WebIlalRule,
+  WebKalamTheme,
   WebNadzomChapter,
   WebQiroahSpan,
   WebQiroahText,
@@ -13,7 +15,7 @@ import type {
 
 interface Props {
   programId: number;
-  moduleTab: "qiroah" | "nadzom" | "shorof" | "ilal";
+  moduleTab: "qiroah" | "kalam" | "nadzom" | "shorof" | "ilal";
   onToast: (msg: string, type?: "ok" | "err") => void;
 }
 
@@ -31,6 +33,23 @@ export default function WebSpecialEditors({ programId, moduleTab, onToast }: Pro
     teks: "",
     spansJson: "[]",
     readingTargetsJson: "[]",
+  });
+
+  // Kalam state
+  const [kalamThemes, setKalamThemes] = useState<WebKalamTheme[]>([]);
+  const [selectedKalamId, setSelectedKalamId] = useState<number | null>(null);
+  const [kForm, setKForm] = useState({
+    id: undefined as number | undefined,
+    title: "",
+    title_arab: "",
+    description: "",
+    role_ai: "",
+    role_santri: "",
+    level: "pemula" as KalamLevel,
+    target_vocab: "",
+    custom_instruction: "",
+    sort_order: 1,
+    is_active: true,
   });
 
   // Nadzom state
@@ -88,6 +107,28 @@ export default function WebSpecialEditors({ programId, moduleTab, onToast }: Pro
             readingTargetsJson: JSON.stringify(first.reading_targets || [], null, 2),
           });
         }
+      } else if (moduleTab === "kalam") {
+        const res = await fetch(`/api/web-materi/kalam?programId=${programId}`);
+        const data = await res.json();
+        const themes: WebKalamTheme[] = data.themes || [];
+        setKalamThemes(themes);
+        if (themes.length > 0 && !selectedKalamId) {
+          const first = themes[0];
+          setSelectedKalamId(first.id);
+          setKForm({
+            id: first.id,
+            title: first.title,
+            title_arab: first.title_arab,
+            description: first.description,
+            role_ai: first.role_ai,
+            role_santri: first.role_santri,
+            level: first.level,
+            target_vocab: first.target_vocab,
+            custom_instruction: first.custom_instruction,
+            sort_order: first.sort_order,
+            is_active: first.is_active,
+          });
+        }
       } else if (moduleTab === "nadzom") {
         const res = await fetch(`/api/web-materi/nadzom?programId=${programId}`);
         const data = await res.json();
@@ -118,10 +159,11 @@ export default function WebSpecialEditors({ programId, moduleTab, onToast }: Pro
     } catch {
       onToast(`Gagal memuat materi ${moduleTab}`, "err");
     }
-  }, [moduleTab, programId, onToast, selectedQiroahId, rForm.group_id]);
+  }, [moduleTab, programId, onToast, selectedQiroahId, selectedKalamId, rForm.group_id]);
 
   useEffect(() => {
     setSelectedQiroahId(null);
+    setSelectedKalamId(null);
     setSelectedNadzomChapId("");
     setSelectedShorofChapId("");
     void loadModule();
@@ -335,6 +377,285 @@ export default function WebSpecialEditors({ programId, moduleTab, onToast }: Pro
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>Simpan Teks Qiroah</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  // ==================== KALAM UI ====================
+  if (moduleTab === "kalam") {
+    const saveKalam = async (e: React.FormEvent) => {
+      e.preventDefault();
+      const res = await fetch("/api/web-materi/kalam", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...kForm, program_id: programId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        onToast(data.error || "Gagal menyimpan tema Kalam", "err");
+        return;
+      }
+      onToast("Tema Kalam tersimpan");
+      setSelectedKalamId(data.theme.id);
+      setKForm((f) => ({ ...f, id: data.theme.id }));
+      await loadModule();
+    };
+
+    const deleteKalam = async (id: number) => {
+      if (!confirm("Hapus tema Kalam ini?")) return;
+      await fetch(`/api/web-materi/kalam?id=${id}`, { method: "DELETE" });
+      onToast("Tema Kalam dihapus");
+      setSelectedKalamId(null);
+      setKForm({
+        id: undefined,
+        title: "",
+        title_arab: "",
+        description: "",
+        role_ai: "",
+        role_santri: "",
+        level: "pemula",
+        target_vocab: "",
+        custom_instruction: "",
+        sort_order: kalamThemes.length + 1,
+        is_active: true,
+      });
+      await loadModule();
+    };
+
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-slate-400">
+            Kelola tema Roleplay Muhadatsah AI per program. Obrolan Bebas &amp; Mode Koreksi otomatis tersedia saat mapel Kalam diaktifkan.
+          </p>
+          <div className="flex gap-2">
+            <button
+              onClick={handleImportPreset}
+              disabled={importing}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-200 text-xs font-semibold hover:bg-amber-500/30"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{importing ? "Mengimpor…" : "Import 4 Tema Bawaan"}</span>
+            </button>
+            <button
+              onClick={() => {
+                setSelectedKalamId(null);
+                setKForm({
+                  id: undefined,
+                  title: "",
+                  title_arab: "",
+                  description: "",
+                  role_ai: "",
+                  role_santri: "",
+                  level: "pemula",
+                  target_vocab: "",
+                  custom_instruction: "",
+                  sort_order: kalamThemes.length + 1,
+                  is_active: true,
+                });
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Tema Baru</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-4 space-y-2">
+            {kalamThemes.map((t) => (
+              <div
+                key={t.id}
+                onClick={() => {
+                  setSelectedKalamId(t.id);
+                  setKForm({
+                    id: t.id,
+                    title: t.title,
+                    title_arab: t.title_arab,
+                    description: t.description,
+                    role_ai: t.role_ai,
+                    role_santri: t.role_santri,
+                    level: t.level,
+                    target_vocab: t.target_vocab,
+                    custom_instruction: t.custom_instruction,
+                    sort_order: t.sort_order,
+                    is_active: t.is_active,
+                  });
+                }}
+                className={`cursor-pointer p-3 rounded-xl border ${
+                  selectedKalamId === t.id
+                    ? "bg-slate-800 border-emerald-500/60"
+                    : "bg-slate-950/60 border-slate-800 hover:border-slate-700"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-bold uppercase">
+                        {t.level}
+                      </span>
+                      {!t.is_active && (
+                        <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 text-[10px]">
+                          Nonaktif
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs font-bold text-white truncate mt-1">{t.title}</p>
+                    {t.title_arab && (
+                      <p dir="rtl" lang="ar" className="text-sm text-amber-200 font-[var(--font-noto-arabic)]">
+                        {t.title_arab}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void deleteKalam(t.id);
+                    }}
+                    className="p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-300"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+            {kalamThemes.length === 0 && (
+              <p className="text-xs text-slate-500 text-center py-6">
+                Belum ada tema Kalam. Klik &quot;Tema Baru&quot; atau &quot;Import 4 Tema Bawaan&quot;.
+              </p>
+            )}
+          </div>
+
+          <form onSubmit={saveKalam} className="lg:col-span-8 rounded-xl bg-slate-950/60 border border-slate-800 p-4 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Judul Tema (Indonesia)</label>
+                <input
+                  required
+                  value={kForm.title}
+                  onChange={(e) => setKForm((f) => ({ ...f, title: e.target.value }))}
+                  placeholder="Contoh: Di Pasar / Di Kantin"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Judul Arab (opsional)</label>
+                <input
+                  dir="rtl"
+                  lang="ar"
+                  value={kForm.title_arab}
+                  onChange={(e) => setKForm((f) => ({ ...f, title_arab: e.target.value }))}
+                  placeholder="فِي السُّوقِ"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-base text-amber-200 font-[var(--font-noto-arabic)]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">Deskripsi Singkat untuk Santri</label>
+              <input
+                value={kForm.description}
+                onChange={(e) => setKForm((f) => ({ ...f, description: e.target.value }))}
+                placeholder="Berlatih tawar-menawar dan membeli kebutuhan sehari-hari."
+                className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-emerald-300 mb-1">Peran Tutor AI</label>
+                <input
+                  required
+                  value={kForm.role_ai}
+                  onChange={(e) => setKForm((f) => ({ ...f, role_ai: e.target.value }))}
+                  placeholder="Contoh: Penjual ramah di pasar tradisional"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-emerald-500/30 text-xs text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-emerald-300 mb-1">Peran Santri</label>
+                <input
+                  required
+                  value={kForm.role_santri}
+                  onChange={(e) => setKForm((f) => ({ ...f, role_santri: e.target.value }))}
+                  placeholder="Contoh: Pembeli yang mencari buah dan sayur"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-emerald-500/30 text-xs text-white"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Level Bahasa</label>
+                <select
+                  value={kForm.level}
+                  onChange={(e) => setKForm((f) => ({ ...f, level: e.target.value as KalamLevel }))}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                >
+                  <option value="pemula">Pemula (kalimat sangat sederhana)</option>
+                  <option value="menengah">Menengah (kalimat natural fusha)</option>
+                  <option value="lanjutan">Lanjutan (diskusi &amp; idiom)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Urutan</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={kForm.sort_order}
+                  onChange={(e) => setKForm((f) => ({ ...f, sort_order: Number(e.target.value) || 0 }))}
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                />
+              </div>
+              <label className="flex items-center gap-2 pt-5 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={kForm.is_active}
+                  onChange={(e) => setKForm((f) => ({ ...f, is_active: e.target.checked }))}
+                />
+                <span>Aktif tampil ke santri</span>
+              </label>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                Target Kosakata / Ta’birot yang Dipancing AI (opsional)
+              </label>
+              <input
+                dir="rtl"
+                lang="ar"
+                value={kForm.target_vocab}
+                onChange={(e) => setKForm((f) => ({ ...f, target_vocab: e.target.value }))}
+                placeholder="بِكَمْ هَذَا؟، أُرِيدُ، شُكْرًا"
+                className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-amber-200 font-[var(--font-noto-arabic)]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                Instruksi Tambahan untuk AI (opsional)
+              </label>
+              <textarea
+                rows={2}
+                value={kForm.custom_instruction}
+                onChange={(e) => setKForm((f) => ({ ...f, custom_instruction: e.target.value }))}
+                placeholder="Contoh: Fokus latih angka 1-10 saat menanyakan harga."
+                className="w-full p-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+              />
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Simpan Tema Kalam</span>
               </button>
             </div>
           </form>

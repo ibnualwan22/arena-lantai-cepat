@@ -8,8 +8,10 @@ import {
   writeLocalStore,
 } from "./db";
 import type {
+  KalamLevel,
   WebIlalGroup,
   WebIlalRule,
+  WebKalamTheme,
   WebNadzomChapter,
   WebNadzomVerse,
   WebQiroahReadingTarget,
@@ -849,6 +851,196 @@ export async function deleteWebIlalRule(id: number): Promise<boolean> {
   await ensureNeonInitialized();
   const sql = getSql();
   const rows = await sql`DELETE FROM web_ilal_rules WHERE id = ${id} RETURNING id`;
+  void notifyMufrodatunaCacheInvalidate();
+  return rows.length > 0;
+}
+
+// ==================== KALAM THEMES (PER PROGRAM) ====================
+function normalizeKalamLevel(raw: unknown): KalamLevel {
+  if (raw === "menengah" || raw === "lanjutan") return raw;
+  return "pemula";
+}
+
+export async function listWebKalamThemes(programId?: number): Promise<WebKalamTheme[]> {
+  if (!isNeonConfigured()) {
+    const store = readLocalStore();
+    const list = store.webKalamThemes || [];
+    return (programId ? list.filter((t) => t.program_id === programId) : list).sort(
+      (a, b) => a.program_id - b.program_id || a.sort_order - b.sort_order || a.id - b.id
+    );
+  }
+  await ensureNeonInitialized();
+  const sql = getSql();
+  const rows = programId
+    ? await sql`SELECT * FROM web_kalam_themes WHERE program_id = ${programId} ORDER BY sort_order ASC, id ASC`
+    : await sql`SELECT * FROM web_kalam_themes ORDER BY program_id ASC, sort_order ASC, id ASC`;
+  return rows.map((r) => ({
+    id: Number(r.id),
+    program_id: Number(r.program_id),
+    title: String(r.title),
+    title_arab: String(r.title_arab ?? ""),
+    description: String(r.description ?? ""),
+    role_ai: String(r.role_ai ?? ""),
+    role_santri: String(r.role_santri ?? ""),
+    level: normalizeKalamLevel(r.level),
+    target_vocab: String(r.target_vocab ?? ""),
+    custom_instruction: String(r.custom_instruction ?? ""),
+    sort_order: Number(r.sort_order ?? 0),
+    is_active: Boolean(r.is_active ?? true),
+  }));
+}
+
+export async function saveWebKalamTheme(input: {
+  id?: number;
+  program_id: number;
+  title: string;
+  title_arab?: string;
+  description?: string;
+  role_ai?: string;
+  role_santri?: string;
+  level?: KalamLevel;
+  target_vocab?: string;
+  custom_instruction?: string;
+  sort_order?: number;
+  is_active?: boolean;
+}): Promise<WebKalamTheme> {
+  const title = String(input.title || "").trim();
+  if (!title) throw new Error("Judul tema Kalam wajib diisi.");
+  const titleArab = String(input.title_arab || "").trim();
+  const description = String(input.description || "").trim();
+  const roleAi = String(input.role_ai || "").trim();
+  const roleSantri = String(input.role_santri || "").trim();
+  const level = normalizeKalamLevel(input.level);
+  const targetVocab = String(input.target_vocab || "").trim();
+  const customInstruction = String(input.custom_instruction || "").trim();
+  const sortOrder = Number(input.sort_order ?? 0) || 0;
+  const isActive = input.is_active !== undefined ? Boolean(input.is_active) : true;
+
+  if (!isNeonConfigured()) {
+    const store = readLocalStore();
+    if (!store.webKalamThemes) store.webKalamThemes = [];
+    if (input.id) {
+      const idx = store.webKalamThemes.findIndex((t) => t.id === input.id);
+      if (idx === -1) throw new Error("Tema Kalam tidak ditemukan.");
+      const updated: WebKalamTheme = {
+        id: input.id,
+        program_id: Number(input.program_id),
+        title,
+        title_arab: titleArab,
+        description,
+        role_ai: roleAi,
+        role_santri: roleSantri,
+        level,
+        target_vocab: targetVocab,
+        custom_instruction: customInstruction,
+        sort_order: sortOrder,
+        is_active: isActive,
+      };
+      store.webKalamThemes[idx] = updated;
+      writeLocalStore(store);
+      void notifyMufrodatunaCacheInvalidate();
+      return updated;
+    }
+    const created: WebKalamTheme = {
+      id: (store.nextKalamThemeId = (store.nextKalamThemeId || 1) + 1) - 1,
+      program_id: Number(input.program_id),
+      title,
+      title_arab: titleArab,
+      description,
+      role_ai: roleAi,
+      role_santri: roleSantri,
+      level,
+      target_vocab: targetVocab,
+      custom_instruction: customInstruction,
+      sort_order: sortOrder,
+      is_active: isActive,
+    };
+    store.webKalamThemes.push(created);
+    writeLocalStore(store);
+    void notifyMufrodatunaCacheInvalidate();
+    return created;
+  }
+
+  await ensureNeonInitialized();
+  const sql = getSql();
+  if (input.id) {
+    const rows = await sql`
+      UPDATE web_kalam_themes
+      SET program_id = ${Number(input.program_id)},
+          title = ${title},
+          title_arab = ${titleArab},
+          description = ${description},
+          role_ai = ${roleAi},
+          role_santri = ${roleSantri},
+          level = ${level},
+          target_vocab = ${targetVocab},
+          custom_instruction = ${customInstruction},
+          sort_order = ${sortOrder},
+          is_active = ${isActive}
+      WHERE id = ${input.id}
+      RETURNING *
+    `;
+    if (rows.length === 0) throw new Error("Tema Kalam tidak ditemukan.");
+    const r = rows[0];
+    void notifyMufrodatunaCacheInvalidate();
+    return {
+      id: Number(r.id),
+      program_id: Number(r.program_id),
+      title: String(r.title),
+      title_arab: String(r.title_arab ?? ""),
+      description: String(r.description ?? ""),
+      role_ai: String(r.role_ai ?? ""),
+      role_santri: String(r.role_santri ?? ""),
+      level: normalizeKalamLevel(r.level),
+      target_vocab: String(r.target_vocab ?? ""),
+      custom_instruction: String(r.custom_instruction ?? ""),
+      sort_order: Number(r.sort_order ?? 0),
+      is_active: Boolean(r.is_active),
+    };
+  }
+
+  const rows = await sql`
+    INSERT INTO web_kalam_themes (
+      program_id, title, title_arab, description, role_ai, role_santri,
+      level, target_vocab, custom_instruction, sort_order, is_active
+    )
+    VALUES (
+      ${Number(input.program_id)}, ${title}, ${titleArab}, ${description},
+      ${roleAi}, ${roleSantri}, ${level}, ${targetVocab}, ${customInstruction},
+      ${sortOrder}, ${isActive}
+    )
+    RETURNING *
+  `;
+  const r = rows[0];
+  void notifyMufrodatunaCacheInvalidate();
+  return {
+    id: Number(r.id),
+    program_id: Number(r.program_id),
+    title: String(r.title),
+    title_arab: String(r.title_arab ?? ""),
+    description: String(r.description ?? ""),
+    role_ai: String(r.role_ai ?? ""),
+    role_santri: String(r.role_santri ?? ""),
+    level: normalizeKalamLevel(r.level),
+    target_vocab: String(r.target_vocab ?? ""),
+    custom_instruction: String(r.custom_instruction ?? ""),
+    sort_order: Number(r.sort_order ?? 0),
+    is_active: Boolean(r.is_active),
+  };
+}
+
+export async function deleteWebKalamTheme(id: number): Promise<boolean> {
+  if (!isNeonConfigured()) {
+    const store = readLocalStore();
+    const before = (store.webKalamThemes || []).length;
+    store.webKalamThemes = (store.webKalamThemes || []).filter((t) => t.id !== id);
+    writeLocalStore(store);
+    void notifyMufrodatunaCacheInvalidate();
+    return store.webKalamThemes.length < before;
+  }
+  await ensureNeonInitialized();
+  const sql = getSql();
+  const rows = await sql`DELETE FROM web_kalam_themes WHERE id = ${id} RETURNING id`;
   void notifyMufrodatunaCacheInvalidate();
   return rows.length > 0;
 }

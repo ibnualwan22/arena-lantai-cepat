@@ -7,6 +7,7 @@ export type WebGameCategory =
   | "tabirot"
   | "uslub"
   | "qiroah"
+  | "kalam"
   | "nadzom"
   | "shorof"
   | "ilal";
@@ -64,7 +65,16 @@ export const WEB_GAME_META: Record<
       { id: "explore", label: "Eksplorasi Kata", description: "Ketuk kata untuk lihat shigot & i‘rob" },
       { id: "bedah", label: "Bedah Kalimat", description: "Telusuri kedudukan kata langkah demi langkah" },
       { id: "detective", label: "Detektif Analisis", description: "Temukan analisis yang keliru" },
-      { id: "reading", label: "Latihan Membaca (Suara)", description: "Ucapkan harakat akhir via mikrofon" },
+      { id: "reading", label: "Qiroah AI (Membaca Suara)", description: "Baca teks gundul, tutor AI koreksi harakat langsung" },
+    ],
+  },
+  kalam: {
+    label: "Kalam",
+    subtitle: "Muhadatsah & Latihan Bicara Tutor AI",
+    modes: [
+      { id: "tema", label: "Roleplay Bertema", description: "Dialog bahasa Arab sesuai tema program dari CMS" },
+      { id: "bebas", label: "Obrolan Bebas", description: "Muhadatsah bebas bahasa Arab dengan koreksi ringan" },
+      { id: "koreksi", label: "Mode Koreksi", description: "Terjemah lisan & dialog dengan koreksi bahasa Indonesia" },
     ],
   },
   nadzom: {
@@ -96,6 +106,7 @@ export function createDefaultWebGameConfig(): WebGameConfig {
     tabirot: { enabled: true, modes: ["choice", "listen", "arrange", "dialogue"] },
     uslub: { enabled: false, modes: ["choice", "arrange", "cloze"] },
     qiroah: { enabled: false, modes: ["quran", "tasykil", "explore", "bedah", "detective", "reading"] },
+    kalam: { enabled: false, modes: ["tema", "bebas", "koreksi"] },
     nadzom: { enabled: false, modes: ["lanjutkan"] },
     shorof: { enabled: false, modes: ["tabel"] },
     ilal: { enabled: false, modes: ["langkah"] },
@@ -362,6 +373,23 @@ export interface WebIlalRule {
   notes: string[];
   sourcePages: number[];
   simulation: Record<string, unknown>;
+}
+
+export type KalamLevel = "pemula" | "menengah" | "lanjutan";
+
+export interface WebKalamTheme {
+  id: number;
+  program_id: number;
+  title: string;
+  title_arab: string;
+  description: string;
+  role_ai: string;
+  role_santri: string;
+  level: KalamLevel;
+  target_vocab: string;
+  custom_instruction: string;
+  sort_order: number;
+  is_active: boolean;
 }
 
 export const DIFFICULTY_PRESETS: Record<

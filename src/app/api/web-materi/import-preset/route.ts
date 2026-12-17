@@ -5,6 +5,7 @@ import { requireCmsAdmin } from "@/lib/auth";
 import {
   saveWebIlalGroup,
   saveWebIlalRule,
+  saveWebKalamTheme,
   saveWebNadzomChapter,
   saveWebNadzomVerse,
   saveWebQiroahText,
@@ -13,6 +14,53 @@ import {
 } from "@/lib/web-materi-db";
 
 export const dynamic = "force-dynamic";
+
+const KALAM_PRESETS = [
+  {
+    title: "Di Pasar",
+    title_arab: "فِي السُّوقِ",
+    description: "Berlatih tawar-menawar dan membeli kebutuhan sehari-hari di pasar.",
+    role_ai: "Penjual ramah di pasar tradisional",
+    role_santri: "Pembeli yang mencari buah, makanan, atau perlengkapan",
+    level: "pemula" as const,
+    target_vocab: "بِكَمْ هَذَا؟، أُرِيدُ، رَخِيصٌ، غَالٍ، شُكْرًا",
+    custom_instruction: "",
+    sort_order: 1,
+  },
+  {
+    title: "Perkenalan Santri Baru",
+    title_arab: "التَّعَارُفُ",
+    description: "Saling mengenal nama, asal daerah, hobi, dan alasan belajar bahasa Arab.",
+    role_ai: "Teman sekamar baru di asrama ma'had",
+    role_santri: "Santri baru yang baru tiba di Markaz Arabiyah",
+    level: "pemula" as const,
+    target_vocab: "مَا اسْمُكَ؟، مِنْ أَيْنَ أَنْتَ؟، هِوَايَتِي، تَشَرَّفْتُ بِمَعْرِفَتِكَ",
+    custom_instruction: "",
+    sort_order: 2,
+  },
+  {
+    title: "Di Kelas & Perpustakaan",
+    title_arab: "فِي الْفَصْلِ",
+    description: "Percakapan seputar jadwal pelajaran, meminjam buku, dan tugas kelas.",
+    role_ai: "Ustadz atau teman sekelas yang membantu",
+    role_santri: "Santri yang menanyakan pelajaran dan meminjam buku",
+    level: "pemula" as const,
+    target_vocab: "كِتَابٌ، دَفْتَرٌ، مَتَى الدَّرْسُ؟، هَلْ يَسْمَحُ لِي؟",
+    custom_instruction: "",
+    sort_order: 3,
+  },
+  {
+    title: "Di Klinik Kesehatan",
+    title_arab: "فِي الْعِيَادَةِ",
+    description: "Menjelaskan keluhan sakit ringan dan memahami nasihat dokter.",
+    role_ai: "Dokter klinik ma'had yang ramah",
+    role_santri: "Santri yang sedang kurang enak badan dan periksa",
+    level: "menengah" as const,
+    target_vocab: "أَشْعُرُ بِـ، صُدَاعٌ، حُمَّى، دَوَاءٌ، الرَّاحَةُ",
+    custom_instruction: "",
+    sort_order: 4,
+  },
+];
 
 const QIROAH_SAMPLE = {
   judul: "Fathul Qarib — Fardhu Wudhu (Contoh Bawaan)",
@@ -63,6 +111,16 @@ export async function POST(req: Request) {
     if (mod === "qiroah") {
       await saveWebQiroahText({ program_id: programId, ...QIROAH_SAMPLE });
       return NextResponse.json({ imported: 1, message: "Contoh Fathul Qarib berhasil disalin ke program ini." });
+    }
+
+    if (mod === "kalam") {
+      for (const t of KALAM_PRESETS) {
+        await saveWebKalamTheme({ program_id: programId, ...t });
+      }
+      return NextResponse.json({
+        imported: KALAM_PRESETS.length,
+        message: `Berhasil mengimpor ${KALAM_PRESETS.length} tema Kalam bawaan.`,
+      });
     }
 
     const presetPath = path.join(process.cwd(), "src", "data", "preset-imrithi-tasrif-ilal.json");

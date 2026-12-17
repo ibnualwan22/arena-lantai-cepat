@@ -11,6 +11,7 @@ import {
   FolderPlus,
   Globe,
   Link2,
+  MessageCircle,
   Plus,
   RefreshCw,
   Save,
@@ -31,7 +32,7 @@ import {
 import WebSpecialEditors from "./WebSpecialEditors";
 import ExcelImportModal from "./ExcelImportModal";
 
-type SubTab = "config" | "uslub" | "qiroah" | "nadzom" | "shorof" | "ilal";
+type SubTab = "config" | "uslub" | "qiroah" | "kalam" | "nadzom" | "shorof" | "ilal";
 
 export default function MufrodatunaSectionClient() {
   const searchParams = useSearchParams();
@@ -313,6 +314,7 @@ export default function MufrodatunaSectionClient() {
           { id: "config", label: "Konfigurasi Game Program", icon: Sliders },
           { id: "uslub", label: "Bank Uslub", icon: BookOpen },
           { id: "qiroah", label: "Bank Qiroah", icon: BookOpen },
+          { id: "kalam", label: "Bank Kalam", icon: MessageCircle },
           { id: "nadzom", label: "Bank Nadzom", icon: BookOpen },
           { id: "shorof", label: "Bank Shorof", icon: BookOpen },
           { id: "ilal", label: "Bank I‘lal", icon: Sparkles },
@@ -560,9 +562,9 @@ export default function MufrodatunaSectionClient() {
         </div>
       )}
 
-      {/* TABS 3-6: Qiroah, Nadzom, Shorof, Ilal */}
+      {/* TABS 3-7: Qiroah, Kalam, Nadzom, Shorof, Ilal */}
       {selectedProgram &&
-        (subTab === "qiroah" || subTab === "nadzom" || subTab === "shorof" || subTab === "ilal") && (
+        (subTab === "qiroah" || subTab === "kalam" || subTab === "nadzom" || subTab === "shorof" || subTab === "ilal") && (
           <div className="rounded-2xl bg-slate-900/70 border border-slate-800 p-5">
             <WebSpecialEditors
               programId={selectedProgram.id}
